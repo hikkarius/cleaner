@@ -10,6 +10,8 @@ export type ScanSummary = {
   folder_count: number;
   skipped: number;
   elapsed_ms: number;
+  /** "fast": read from the drive's table of files; "walk": folder by folder. */
+  method: "fast" | "walk";
 };
 
 type Entry = {

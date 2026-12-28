@@ -45,8 +45,27 @@ impl ScanProgress {
         self.cancelled.store(true, Ordering::Relaxed);
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Counts one file of `bytes` found.
+    pub(crate) fn add_file(&self, bytes: u64) {
+        self.files.fetch_add(1, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// Counts one folder found.
+    pub(crate) fn add_folder(&self) {
+        self.folders.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Sets the counters back to zero, for a scan that starts again another way. Keeps a cancel.
+    #[cfg(any(windows, test))]
+    pub(crate) fn reset_counts(&self) {
+        for counter in [&self.files, &self.folders, &self.bytes, &self.skipped] {
+            counter.store(0, Ordering::Relaxed);
+        }
     }
 }
 
@@ -99,7 +118,7 @@ pub fn scan(root: &Path, progress: &ScanProgress) -> Result<FolderNode, ScanErro
 }
 
 fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode {
-    progress.folders.fetch_add(1, Ordering::Relaxed);
+    progress.add_folder();
     let mut folder = FolderNode {
         name,
         bytes: 0,
@@ -137,8 +156,7 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
             subfolders.push((entry.path(), entry_name));
         } else if let Ok(meta) = entry.metadata() {
             let bytes = meta.len();
-            progress.files.fetch_add(1, Ordering::Relaxed);
-            progress.bytes.fetch_add(bytes, Ordering::Relaxed);
+            progress.add_file(bytes);
             folder.files.push(FileNode {
                 name: entry_name,
                 bytes,
@@ -174,11 +192,30 @@ pub struct ScanSummary {
     /// Folders and files that could not be read (usually system folders without administrator rights).
     pub skipped: u64,
     pub elapsed_ms: u64,
+    /// How the drive was read.
+    pub method: ScanMethod,
+}
+
+/// How a scan read the drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanMethod {
+    /// The drive's table of files, read directly (`fast_scan`, needs administrator rights).
+    Fast,
+    /// A walk of the folders, one by one.
+    Walk,
 }
 
 impl ScanSummary {
-    pub fn new(root: String, tree: &FolderNode, progress: &ScanProgress, elapsed_ms: u64) -> Self {
+    pub fn new(
+        root: String,
+        tree: &FolderNode,
+        progress: &ScanProgress,
+        elapsed_ms: u64,
+        method: ScanMethod,
+    ) -> Self {
         Self {
+            method,
             root,
             bytes: tree.bytes,
             file_count: tree.file_count,
@@ -370,16 +407,39 @@ mod tests {
     }
 
     #[test]
+    fn counters_start_again_but_a_cancel_stays() {
+        let progress = ScanProgress::default();
+        progress.add_file(10);
+        progress.add_folder();
+        progress.cancel();
+        progress.reset_counts();
+        assert_eq!(
+            progress.snapshot(),
+            ProgressSnapshot {
+                files: 0,
+                folders: 0,
+                bytes: 0,
+                skipped: 0
+            }
+        );
+        assert!(progress.is_cancelled());
+    }
+
+    #[test]
     fn summary_carries_the_totals() {
         let dir = sample();
         let progress = ScanProgress::default();
         let tree = scan(dir.path(), &progress).expect("scans");
-        let summary = ScanSummary::new("X:\\".into(), &tree, &progress, 42);
+        let summary = ScanSummary::new("X:\\".into(), &tree, &progress, 42, ScanMethod::Walk);
         assert_eq!(
             (summary.bytes, summary.file_count, summary.folder_count),
             (22, 3, 3)
         );
         assert_eq!((summary.skipped, summary.elapsed_ms), (0, 42));
+        assert_eq!(
+            serde_json::to_value(summary.method).expect("serializes"),
+            "walk"
+        );
     }
 
     #[test]

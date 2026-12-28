@@ -5,10 +5,13 @@
   import { cancelScan, failureMessage, onScanProgress, startScan, type ScanProgress, type ScanSummary } from "$lib/scan";
   import DriveCard from "$lib/components/DriveCard.svelte";
   import ScanPanel from "$lib/components/ScanPanel.svelte";
+  import FastMode from "$lib/components/FastMode.svelte";
+  import { loadFastMode } from "$lib/fast-mode";
 
   let info = $state<AppInfo | null>(null);
   let drives = $state<Drive[]>([]);
   let loading = $state(true);
+  let fast = $state<boolean | null>(null);
 
   let scanRoot = $state<string | null>(null);
   let scanning = $state(false);
@@ -37,7 +40,7 @@
   }
 
   onMount(async () => {
-    [info, drives] = await Promise.all([loadAppInfo(), loadDrives()]);
+    [info, drives, fast] = await Promise.all([loadAppInfo(), loadDrives(), loadFastMode()]);
     loading = false;
   });
 </script>
@@ -49,6 +52,10 @@
       <p>{info ? `${info.name} ${info.version}` : "Чистильник"}</p>
     </div>
   </header>
+
+  {#if fast !== null}
+    <FastMode enabled={fast} />
+  {/if}
 
   {#if loading}
     <p class="note">Дивлюся, які диски є…</p>

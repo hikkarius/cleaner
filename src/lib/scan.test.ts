@@ -20,6 +20,7 @@ const summary = {
   folder_count: 3,
   skipped: 0,
   elapsed_ms: 1400,
+  method: "walk" as const,
 };
 
 describe("startScan", () => {

@@ -34,12 +34,12 @@
       <h2>Що займає {root}</h2>
       <p>
         {formatBytes(summary.bytes)} у {summary.file_count.toLocaleString("uk-UA")} файлах ·
-        {formatDuration(summary.elapsed_ms)}
+        {formatDuration(summary.elapsed_ms)}{summary.method === "fast" ? " · швидкий режим" : ""}
       </p>
     </div>
     {#if summary.skipped > 0}
       <p class="quiet">
-        Не вдалося прочитати папок і файлів: {summary.skipped.toLocaleString("uk-UA")}. Здебільшого це системні папки, для них потрібні права адміністратора.
+        Не вдалося прочитати папок і файлів: {summary.skipped.toLocaleString("uk-UA")}. Здебільшого це системні папки: їх читає швидкий режим, з правами адміністратора.
       </p>
     {/if}
     <div class="tabs" role="group" aria-label="Як показати">
