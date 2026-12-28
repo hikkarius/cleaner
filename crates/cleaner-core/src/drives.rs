@@ -130,7 +130,8 @@ mod win32 {
 
         let (mut total, mut free) = (0u64, 0u64);
         // SAFETY: as above; the two counters are ours. An empty card reader or DVD drive fails here and is skipped.
-        unsafe { GetDiskFreeSpaceExW(path, None, Some(&raw mut total), Some(&raw mut free)) }
+        // Free and total are both counted for the current user, as Explorer shows them (they differ under quotas).
+        unsafe { GetDiskFreeSpaceExW(path, Some(&raw mut free), Some(&raw mut total), None) }
             .ok()?;
 
         let mut name = [0u16; 261];
