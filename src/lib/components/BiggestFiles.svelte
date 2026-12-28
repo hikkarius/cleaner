@@ -22,7 +22,7 @@
         <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
           <span class="text">
             <span class="name">{file.name}</span>
-            <span class="where">{joinPath(root, file.folders)}{file.modified ? ` · змінено ${formatDate(file.modified)}` : ""}</span>
+            <span class="where">{joinPath(root, file.folders)}{file.modified !== null ? ` · змінено ${formatDate(file.modified)}` : ""}</span>
           </span>
           <span class="size">{formatBytes(file.bytes)}</span>
         </button>

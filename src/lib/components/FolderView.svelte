@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
   import { formatDate, joinPath, loadEntries, type Listing } from "$lib/scan";
+  import Breadcrumbs from "./Breadcrumbs.svelte";
 
   let { root, path = $bindable() }: { root: string; path: string[] } = $props();
 
@@ -21,19 +22,9 @@
   function open(name: string) {
     path = [...path, name];
   }
-
-  function goTo(depth: number) {
-    path = path.slice(0, depth);
-  }
 </script>
 
-<nav aria-label="Шлях" class="crumbs">
-  <button type="button" onclick={() => goTo(0)} disabled={path.length === 0}>{root}</button>
-  {#each path as name, i (i)}
-    <span aria-hidden="true">›</span>
-    <button type="button" onclick={() => goTo(i + 1)} disabled={i === path.length - 1}>{name}</button>
-  {/each}
-</nav>
+<Breadcrumbs {root} bind:path />
 
 {#if missing}
   <p class="quiet">Цієї папки вже немає в останньому скануванні.</p>
@@ -46,12 +37,16 @@
     {#each listing.entries as entry (entry.name)}
       <li>
         <span class="bar" style:width="{biggest > 0 ? (entry.bytes / biggest) * 100 : 0}%"></span>
-        {#if entry.is_folder}
+        {#if entry.is_folder && entry.unreadable}
+          <div class="row">
+            <span class="name">Папка · {entry.name}</span>
+            <span class="meta">немає доступу</span>
+            <span class="size">{formatBytes(entry.bytes)}</span>
+          </div>
+        {:else if entry.is_folder}
           <button type="button" class="row" onclick={() => open(entry.name)}>
             <span class="name">Папка · {entry.name}</span>
-            <span class="meta">
-              {entry.unreadable ? "немає доступу" : `файлів: ${entry.file_count.toLocaleString("uk-UA")}`}
-            </span>
+            <span class="meta">файлів: {entry.file_count.toLocaleString("uk-UA")}</span>
             <span class="size">{formatBytes(entry.bytes)}</span>
           </button>
         {:else}
@@ -74,32 +69,6 @@
 {/if}
 
 <style>
-  .crumbs {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    color: #9aa3b2;
-  }
-
-  .crumbs button {
-    min-height: 44px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 8px;
-    background: #1e232d;
-    color: #e8eaf0;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .crumbs button:disabled {
-    background: transparent;
-    color: #e8eaf0;
-    font-weight: 600;
-    cursor: default;
-  }
-
   .quiet {
     margin: 0;
     color: #9aa3b2;
