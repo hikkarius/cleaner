@@ -192,12 +192,13 @@ mod mft {
         Ok(records)
     }
 
-    /// Whether the file is a junction, a symbolic link or a mount point. Its reparse data, which NTFS
-    /// always keeps inside the record, starts with the tag.
+    /// Whether the file is a junction, a symbolic link or a mount point. Its reparse data starts with
+    /// the tag. That data sits inside the record unless it is unusually long; then the tag is not read
+    /// and the entry is kept, as an ordinary one.
     fn is_link(file: &NtfsFile) -> bool {
         file.attributes()
             .find(|attribute| attribute.attribute_type() == Some(NtfsAttributeType::ReparsePoint))
-            .and_then(|attribute| attribute.resident_data())
+            .and_then(|attribute| attribute.resident())
             .and_then(|data| data.first_chunk::<4>())
             .is_some_and(|tag| points_elsewhere(u32::from_le_bytes(*tag)))
     }
