@@ -1,0 +1,22 @@
+[package]
+name = "cleaner-app"
+description = "Чистильник: shows what takes space on the disk and helps clean it safely"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name apart from the bin name on Windows:
+# https://github.com/rust-lang/cargo/issues/8519
+name = "cleaner_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+cleaner-core = { path = "../crates/cleaner-core" }
+
+[lints]
+workspace = true
