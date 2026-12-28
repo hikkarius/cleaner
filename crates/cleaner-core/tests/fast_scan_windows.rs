@@ -8,36 +8,19 @@ use cleaner_core::fast_scan::scan_best;
 use cleaner_core::scan::{ScanMethod, ScanProgress, find_folder, scan};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::time::Instant;
 
 /// Asks Windows to write everything it holds for drive `letter`, so the table on the disk has the
-/// files this test has just made.
-#[allow(unsafe_code)]
+/// files this test has just made. The handle can write, as a flush needs, but nothing is written.
 fn flush_drive(letter: char) {
-    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
-    use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, FlushFileBuffers,
-        OPEN_EXISTING,
-    };
-    use windows::core::HSTRING;
-
-    let path = HSTRING::from(format!(r"\\.\{letter}:"));
-    // SAFETY: the handle is used only for the flush and closed once.
-    unsafe {
-        let handle = CreateFileW(
-            &path,
-            GENERIC_READ.0 | GENERIC_WRITE.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            None,
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            None,
-        )
-        .expect("opens the drive to flush it");
-        let flushed = FlushFileBuffers(handle);
-        let _ = CloseHandle(handle);
-        flushed.expect("flushes the drive");
-    }
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(format!(r"\\.\{letter}:"))
+        .expect("opens the drive to flush it")
+        .sync_all()
+        .expect("flushes the drive");
 }
 
 #[test]
@@ -60,6 +43,17 @@ fn reads_the_drive_table_and_counts_hard_links_once() {
         dir.path().join("sub").join("link.bin"),
     )
     .expect("link");
+    // A junction and a directory symbolic link to `sub`: both point elsewhere and must not show up.
+    let junction = dir.path().join("junction");
+    let made = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&junction)
+        .arg(dir.path().join("sub"))
+        .output()
+        .expect("runs mklink");
+    assert!(made.status.success(), "mklink /J failed: {made:?}");
+    std::os::windows::fs::symlink_dir(dir.path().join("sub"), dir.path().join("symlink"))
+        .expect("directory symlink");
 
     // `\\?\C:\Users\...\Temp\.tmpXYZ`, with the real long names the table holds.
     let full = fs::canonicalize(dir.path()).expect("canonical path");
@@ -83,11 +77,14 @@ fn reads_the_drive_table_and_counts_hard_links_once() {
     assert!(tree.file_count > 10_000, "a system drive holds many files");
 
     let folder = find_folder(&tree, &folders).expect("the test folder is in the table");
-    // a.bin and its hard link are one file of 1000 bytes; b.bin adds 5000.
+    // a.bin and its hard link are one file of 1000 bytes; b.bin adds 5000. The junction and the
+    // symbolic link are not there, so `sub` is the only folder.
     assert_eq!(
         (folder.bytes, folder.file_count, folder.folder_count),
         (6000, 2, 1)
     );
+    let names: Vec<&str> = folder.folders.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["sub"]);
 
     // The folder walk sees the hard link as a second file: the difference the fast scan removes.
     let walked = scan(dir.path(), &ScanProgress::default()).expect("walks");

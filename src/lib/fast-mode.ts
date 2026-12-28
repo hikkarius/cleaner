@@ -13,7 +13,7 @@ export async function loadFastMode(): Promise<boolean | null> {
 type RestartFailure = "declined" | "failed";
 
 const MESSAGES: Record<RestartFailure, string> = {
-  declined: "Windows не дала прав адміністратора. Сканування працює у звичайному режимі.",
+  declined: "Права адміністратора не надано, тож сканування працює у звичайному режимі.",
   failed: "Не вдалося перезапустити програму. Спробуй ще раз.",
 };
 

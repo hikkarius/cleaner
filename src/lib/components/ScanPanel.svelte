@@ -10,12 +10,15 @@
     progress,
     summary,
     message,
+    fast,
     oncancel,
   }: {
     root: string;
     progress: ScanProgress | null;
     summary: ScanSummary | null;
     message: string;
+    /** Whether the program has administrator rights, so a whole drive is read from its table. */
+    fast: boolean;
     oncancel: () => void;
   } = $props();
 
@@ -39,7 +42,7 @@
     </div>
     {#if summary.skipped > 0}
       <p class="quiet">
-        Не вдалося прочитати папок і файлів: {summary.skipped.toLocaleString("uk-UA")}. Здебільшого це системні папки: їх читає швидкий режим, з правами адміністратора.
+        Не вдалося прочитати папок і файлів: {summary.skipped.toLocaleString("uk-UA")}. Здебільшого це системні папки{fast ? "" : ": їх читає швидкий режим, з правами адміністратора"}.
       </p>
     {/if}
     <div class="tabs" role="group" aria-label="Як показати">
@@ -65,6 +68,9 @@
       {formatBytes(progress?.bytes ?? 0)} · файлів: {(progress?.files ?? 0).toLocaleString("uk-UA")} · папок:
       {(progress?.folders ?? 0).toLocaleString("uk-UA")}
     </p>
+    {#if fast && (progress?.files ?? 0) === 0}
+      <p class="quiet">Читаю таблицю файлів диска. Зупинити можна, щойно з'являться перші файли.</p>
+    {/if}
     <div class="running" aria-hidden="true"></div>
   {/if}
 </section>

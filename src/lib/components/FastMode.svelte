@@ -28,9 +28,8 @@
         Читає таблицю файлів диска напряму: у рази швидше і бачить системні папки. Потрібні права
         адміністратора, Windows спитає дозволу. Програма відкриється знову.
       </p>
-      {#if message}
-        <p role="status" class="message">{message}</p>
-      {/if}
+      <!-- Always in the page, so a screen reader reads the text when it appears. -->
+      <p role="status" class="message">{message}</p>
     </div>
     <button type="button" disabled={asking} onclick={enable}>
       {asking ? "Чекаю на Windows…" : "Увімкнути"}
@@ -85,6 +84,10 @@
   .message {
     margin-top: 6px;
     color: #fbbf5a;
+  }
+
+  .message:empty {
+    display: none;
   }
 
   button {

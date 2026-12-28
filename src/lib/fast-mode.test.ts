@@ -29,7 +29,7 @@ describe("restartAsAdmin", () => {
 
   it("explains a no in Windows' question", async () => {
     invoke.mockRejectedValue("declined");
-    await expect(restartAsAdmin()).resolves.toMatch(/не дала прав/);
+    await expect(restartAsAdmin()).resolves.toMatch(/не надано/);
   });
 
   it("explains any other failure", async () => {

@@ -4,8 +4,8 @@
 //! It needs administrator rights. Without them, for a folder rather than a whole drive, or on a drive
 //! that is not NTFS, [`scan_best`] uses the folder walk of [`crate::scan`] instead.
 //!
-//! The table holds every file, system folders included, so nothing is skipped. It also never leads
-//! anywhere else: a junction or symbolic link is just an empty entry in it. A file with several hard
+//! The table holds every file, system folders included, so nothing is skipped. Junctions and symbolic
+//! links are left out, as the folder walk leaves them out: they point elsewhere. A file with several hard
 //! links (common in `C:\Windows`) is counted once, under its first name; the folder walk counts it
 //! under every name. The table can lag a few seconds behind the newest changes, which Windows has not
 //! written to the disk yet.
@@ -46,14 +46,15 @@ pub fn scan_best(
     scan(root, progress).map(|tree| (tree, ScanMethod::Walk))
 }
 
-/// The letter of a whole drive written as `C:\` or `C:`; `None` for anything else, a folder included.
+/// The letter of a whole drive written as `C:\`; `None` for anything else, a folder included. A bare
+/// `C:` is left out on purpose: Windows reads it as the current folder on that drive.
 #[cfg(any(windows, test))]
 fn drive_letter(root: &Path) -> Option<char> {
     let text = root.to_str()?;
     let mut chars = text.chars();
     let letter = chars.next().filter(char::is_ascii_alphabetic)?;
     match chars.as_str() {
-        ":" | ":\\" => Some(letter.to_ascii_uppercase()),
+        ":\\" => Some(letter.to_ascii_uppercase()),
         _ => None,
     }
 }
@@ -129,11 +130,12 @@ fn build_folder(
 #[cfg(windows)]
 mod mft {
     use super::Record;
+    use super::points_elsewhere;
     use crate::scan::ScanProgress;
-    use ntfs_reader::{MftScan, Volume};
+    use ntfs_reader::{MftScan, NtfsAttributeType, NtfsFile, Volume};
 
     /// The table's number for the drive's top folder.
-    pub(super) const ROOT_RECORD: u64 = 5;
+    pub(super) const ROOT_RECORD: u64 = ntfs_reader::ROOT_RECORD;
 
     pub(super) enum ReadError {
         /// No rights, not an NTFS drive, or a read failed.
@@ -142,7 +144,8 @@ mod mft {
     }
 
     /// Every file and folder in the table of drive `letter`, counted into `progress` as found.
-    /// Reads the table a piece at a time, so memory stays low even on a drive with millions of files.
+    /// The raw table is read a piece at a time and never held whole; what is kept is one record per
+    /// file. The first full read inside `MftScan::new` has no progress and cannot be stopped.
     pub(super) fn read(letter: char, progress: &ScanProgress) -> Result<Vec<Record>, ReadError> {
         // The exact form the crate needs: with a trailing backslash Windows refuses it.
         let volume = Volume::new(format!(r"\\.\{letter}:")).map_err(|_| ReadError::Unavailable)?;
@@ -157,6 +160,9 @@ mod mft {
                 let Some(name) = file.hard_links().next() else {
                     continue;
                 };
+                if is_link(&file) {
+                    continue;
+                }
                 let is_folder = file.is_directory();
                 let bytes = if is_folder {
                     0
@@ -185,6 +191,24 @@ mod mft {
         }
         Ok(records)
     }
+
+    /// Whether the file is a junction, a symbolic link or a mount point. Its reparse data, which NTFS
+    /// always keeps inside the record, starts with the tag.
+    fn is_link(file: &NtfsFile) -> bool {
+        file.attributes()
+            .find(|attribute| attribute.attribute_type() == Some(NtfsAttributeType::ReparsePoint))
+            .and_then(|attribute| attribute.resident_data())
+            .and_then(|data| data.first_chunk::<4>())
+            .is_some_and(|tag| points_elsewhere(u32::from_le_bytes(*tag)))
+    }
+}
+
+/// Whether a reparse tag marks an entry that stands for something elsewhere (a junction, a symbolic
+/// link, a mount point): Microsoft's "name surrogate" bit, the same test Rust's `is_symlink` makes.
+/// OneDrive's cloud files and app aliases carry tags without it and stay in, as in the folder walk.
+#[cfg(any(windows, test))]
+fn points_elsewhere(tag: u32) -> bool {
+    tag & 0x2000_0000 != 0
 }
 
 #[cfg(test)]
@@ -267,11 +291,24 @@ mod tests {
     #[test]
     fn knows_a_whole_drive_from_a_folder() {
         assert_eq!(drive_letter(Path::new("C:\\")), Some('C'));
-        assert_eq!(drive_letter(Path::new("d:")), Some('D'));
+        assert_eq!(drive_letter(Path::new("d:\\")), Some('D'));
+        assert_eq!(drive_letter(Path::new("C:")), None);
         assert_eq!(drive_letter(Path::new("C:\\Users")), None);
         assert_eq!(drive_letter(Path::new("\\\\server\\share")), None);
         assert_eq!(drive_letter(Path::new("1:\\")), None);
         assert_eq!(drive_letter(Path::new("")), None);
+    }
+
+    #[test]
+    fn leaves_out_junctions_and_symbolic_links_only() {
+        const MOUNT_POINT: u32 = 0xA000_0003; // junctions and mount points
+        const SYMLINK: u32 = 0xA000_000C;
+        const ONEDRIVE_FILE: u32 = 0x9000_001A; // IO_REPARSE_TAG_CLOUD
+        const APP_ALIAS: u32 = 0x8000_001B; // IO_REPARSE_TAG_APPEXECLINK
+        assert!(points_elsewhere(MOUNT_POINT));
+        assert!(points_elsewhere(SYMLINK));
+        assert!(!points_elsewhere(ONEDRIVE_FILE));
+        assert!(!points_elsewhere(APP_ALIAS));
     }
 
     #[test]
