@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Class } from "./classes";
+import type { Opened } from "./opened";
 
 export type ScanProgress = { files: number; folders: number; bytes: number; skipped: number };
 
@@ -23,11 +24,19 @@ type Entry = {
   modified: number | null;
   unreadable: boolean;
   class: Class;
+  opened: Opened | null;
 };
 
 export type Listing = { bytes: number; entries: Entry[]; hidden_count: number; hidden_bytes: number };
 
-export type FileHit = { folders: string[]; name: string; bytes: number; modified: number | null; class: Class };
+export type FileHit = {
+  folders: string[];
+  name: string;
+  bytes: number;
+  modified: number | null;
+  class: Class;
+  opened: Opened | null;
+};
 
 /** What the Rust core reports when a scan does not finish. */
 export type ScanFailure = "busy" | "not_a_folder" | "cancelled" | "failed";

@@ -4,6 +4,7 @@
 //! nothing outside the scanned folder is reached. Folders it may not read are counted, not fatal.
 
 use crate::classify::{Class, classify};
+use crate::opened::{History, Opened};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::fs;
@@ -77,6 +78,8 @@ pub struct FileNode {
     pub bytes: u64,
     /// Last change, in seconds since 1970 (UTC); `None` when Windows does not say.
     pub modified: Option<u64>,
+    /// NTFS last access, the same way; trusted only where Windows keeps it (see `opened`).
+    pub accessed: Option<u64>,
 }
 
 /// One folder in the tree, with everything under it already added up.
@@ -162,6 +165,7 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
                 name: entry_name,
                 bytes,
                 modified: meta.modified().ok().and_then(seconds_since_epoch),
+                accessed: meta.accessed().ok().and_then(seconds_since_epoch),
             });
         } else {
             progress.skipped.fetch_add(1, Ordering::Relaxed);
@@ -248,6 +252,35 @@ pub struct Entry {
     pub unreadable: bool,
     /// What it is and how safe it is to clean.
     pub class: Class,
+    /// When it was last opened, as far as Windows tells, and how that is known.
+    pub opened: Option<Opened>,
+}
+
+/// Where a folder of the tree lies, for telling what its entries are and when they were opened.
+pub struct Place<'a> {
+    /// `C:` for a drive; empty when the scanned folder is not on a lettered drive.
+    pub drive: &'a str,
+    /// The folder's own names below the drive.
+    pub below: &'a [String],
+    pub history: &'a History,
+}
+
+impl Place<'_> {
+    /// The full Windows path of `name` inside this place, after `more` folders.
+    fn full_path(&self, more: &[String], name: &str) -> String {
+        let mut path = self.drive.to_owned();
+        for part in self
+            .below
+            .iter()
+            .chain(more)
+            .map(String::as_str)
+            .chain([name])
+        {
+            path.push('\\');
+            path.push_str(part);
+        }
+        path
+    }
 }
 
 /// A folder's contents, biggest first, cut to a limit; what is cut is summed up.
@@ -260,8 +293,8 @@ pub struct Listing {
 }
 
 /// The folders and files directly inside `folder`, biggest first (ties by name), at most `limit`.
-/// `at` is the folder's own path from the drive's top (folder names), for telling what each entry is.
-pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing {
+/// `at` says where the folder lies, for telling what each entry is and when it was opened.
+pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
     enum Item<'a> {
         Folder(&'a FolderNode),
         File(&'a FileNode),
@@ -284,7 +317,7 @@ pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing
     });
     let hidden = items.split_off(limit.min(items.len()));
     // Only the entries that are shown are classified: a folder can hold hundreds of thousands.
-    let mut path = at.to_vec();
+    let mut path = at.below.to_vec();
     let entries = items
         .into_iter()
         .map(|item| {
@@ -295,6 +328,7 @@ pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing
             path.push(name.clone());
             let class = classify(&path, is_folder);
             path.pop();
+            let full = at.full_path(&[], name);
             match item {
                 Item::Folder(f) => Entry {
                     name: f.name.clone(),
@@ -304,6 +338,7 @@ pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing
                     modified: None,
                     unreadable: f.unreadable,
                     class,
+                    opened: at.history.for_folder(&full),
                 },
                 Item::File(f) => Entry {
                     name: f.name.clone(),
@@ -313,6 +348,7 @@ pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing
                     modified: f.modified,
                     unreadable: false,
                     class,
+                    opened: at.history.for_file(&full, f.accessed),
                 },
             }
         })
@@ -335,17 +371,19 @@ pub struct FileHit {
     pub modified: Option<u64>,
     /// What it is and how safe it is to clean.
     pub class: Class,
+    /// When it was last opened, as far as Windows tells, and how that is known.
+    pub opened: Option<Opened>,
 }
 
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
 /// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
-/// `base` is the tree's own path from the drive's top (folder names), for telling what each file is.
-pub fn largest_files(tree: &FolderNode, base: &[String], limit: usize) -> Vec<FileHit> {
+/// `base` says where the tree lies, for telling what each file is and when it was opened.
+pub fn largest_files(tree: &FolderNode, base: &Place, limit: usize) -> Vec<FileHit> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
     /// Size first, so the heap orders by it; then folders, name and change time.
-    type Candidate = (u64, Vec<String>, String, Option<u64>);
+    type Candidate = (u64, Vec<String>, String, Option<u64>, Option<u64>);
     // A min-heap of the best `limit` files seen so far, keyed by size.
     let mut best: BinaryHeap<Reverse<Candidate>> = BinaryHeap::new();
     let mut stack: Vec<(&FolderNode, Vec<String>)> = vec![(tree, Vec::new())];
@@ -358,6 +396,7 @@ pub fn largest_files(tree: &FolderNode, base: &[String], limit: usize) -> Vec<Fi
                     path.clone(),
                     file.name.clone(),
                     file.modified,
+                    file.accessed,
                 )));
                 if best.len() > limit {
                     best.pop();
@@ -372,11 +411,14 @@ pub fn largest_files(tree: &FolderNode, base: &[String], limit: usize) -> Vec<Fi
     }
     let mut hits: Vec<FileHit> = best
         .into_iter()
-        .map(|Reverse((bytes, folders, name, modified))| {
-            let mut path: Vec<String> = base.iter().chain(&folders).cloned().collect();
+        .map(|Reverse((bytes, folders, name, modified, accessed))| {
+            let mut path: Vec<String> = base.below.iter().chain(&folders).cloned().collect();
             path.push(name.clone());
             FileHit {
                 class: classify(&path, false),
+                opened: base
+                    .history
+                    .for_file(&base.full_path(&folders, &name), accessed),
                 folders,
                 name,
                 bytes,
@@ -401,6 +443,22 @@ fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::classify::Safety;
+
+    fn nowhere(history: &History) -> Place<'_> {
+        Place {
+            drive: "",
+            below: &[],
+            history,
+        }
+    }
+
+    fn inside<'a>(below: &'a [String], history: &'a History) -> Place<'a> {
+        Place {
+            drive: "C:",
+            below,
+            history,
+        }
+    }
     use std::fs::File;
     use std::io::Write;
 
@@ -507,9 +565,10 @@ mod tests {
 
     #[test]
     fn lists_a_folder_biggest_first_and_sums_what_is_cut() {
+        let history = History::default();
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let listing = list_entries(&tree, &[], 2);
+        let listing = list_entries(&tree, &nowhere(&history), 2);
         let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["docs", "a.bin"]);
         assert!(listing.entries[0].is_folder && !listing.entries[1].is_folder);
@@ -518,24 +577,25 @@ mod tests {
             (listing.hidden_count, listing.hidden_bytes, listing.bytes),
             (1, 0, 22)
         );
-        assert_eq!(list_entries(&tree, &[], 50).hidden_count, 0);
+        assert_eq!(list_entries(&tree, &nowhere(&history), 50).hidden_count, 0);
     }
 
     #[test]
     fn says_what_each_entry_is() {
+        let history = History::default();
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
         let at = vec!["Windows".to_owned()];
-        let listing = list_entries(&tree, &at, 50);
+        let listing = list_entries(&tree, &inside(&at, &history), 50);
         assert!(
             listing
                 .entries
                 .iter()
                 .all(|e| e.class.safety == Safety::Keep)
         );
-        let hits = largest_files(&tree, &at, 1);
+        let hits = largest_files(&tree, &inside(&at, &history), 1);
         assert_eq!(hits[0].class.safety, Safety::Keep);
-        let loose = list_entries(&tree, &[], 50);
+        let loose = list_entries(&tree, &nowhere(&history), 50);
         assert!(
             loose
                 .entries
@@ -545,10 +605,27 @@ mod tests {
     }
 
     #[test]
+    fn builds_the_full_windows_path() {
+        let history = History::default();
+        let below = vec!["Users".to_owned(), "a".to_owned()];
+        let place = inside(&below, &history);
+        assert_eq!(place.full_path(&[], "x.txt"), "C:\\Users\\a\\x.txt");
+        assert_eq!(
+            place.full_path(&["Docs".to_owned()], "y"),
+            "C:\\Users\\a\\Docs\\y"
+        );
+        assert_eq!(
+            inside(&[], &history).full_path(&[], "pagefile.sys"),
+            "C:\\pagefile.sys"
+        );
+    }
+
+    #[test]
     fn finds_the_biggest_files_anywhere() {
+        let history = History::default();
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let hits = largest_files(&tree, &[], 2);
+        let hits = largest_files(&tree, &nowhere(&history), 2);
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].name.as_str(), hits[0].bytes), ("a.bin", 10));
         assert!(hits[0].folders.is_empty());
@@ -557,8 +634,8 @@ mod tests {
             hits[1].folders,
             vec!["docs".to_string(), "deep".to_string()]
         );
-        assert_eq!(largest_files(&tree, &[], 10).len(), 3);
-        assert!(largest_files(&tree, &[], 0).is_empty());
+        assert_eq!(largest_files(&tree, &nowhere(&history), 10).len(), 3);
+        assert!(largest_files(&tree, &nowhere(&history), 0).is_empty());
     }
 
     #[test]

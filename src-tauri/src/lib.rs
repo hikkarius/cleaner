@@ -1,13 +1,14 @@
 //! The window: it only passes requests to `cleaner_core` and sends answers back.
 
 use cleaner_core::AppInfo;
-use cleaner_core::classify::below_drive;
+use cleaner_core::classify::{below_drive, drive_of};
 use cleaner_core::drives::Drive;
 use cleaner_core::elevation::{RelaunchError, is_elevated, relaunch_elevated};
 use cleaner_core::fast_scan::scan_best;
+use cleaner_core::opened::History;
 use cleaner_core::scan::{
-    FileHit, FolderNode, Listing, ScanError, ScanProgress, ScanSummary, find_folder, largest_files,
-    list_entries,
+    FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
+    largest_files, list_entries,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,10 +30,23 @@ struct Scans {
     last: Mutex<Option<Arc<LastScan>>>,
 }
 
-/// A finished scan: its tree, and the scanned folder's names below its drive, for telling what things are.
+/// A finished scan: its tree, where it lies, and this computer's hints on when things were opened.
 struct LastScan {
     tree: FolderNode,
+    drive: String,
     base: Vec<String>,
+    history: History,
+}
+
+impl LastScan {
+    /// Where the folder at `below` (names below the drive) lies.
+    fn place<'a>(&'a self, below: &'a [String]) -> Place<'a> {
+        Place {
+            drive: &self.drive,
+            below,
+            history: &self.history,
+        }
+    }
 }
 
 /// Marks the scan as running until dropped, so every way out of `start_scan` frees the slot.
@@ -107,15 +121,24 @@ async fn start_scan(
     let started = Instant::now();
     let result = {
         let (root, progress) = (root.clone(), Arc::clone(&progress));
-        tauri::async_runtime::spawn_blocking(move || scan_best(Path::new(&root), &progress)).await
+        // The hints on opening are read with the scan, so the folder view needs no second wait.
+        tauri::async_runtime::spawn_blocking(move || {
+            scan_best(Path::new(&root), &progress).map(|found| (found, History::gather()))
+        })
+        .await
     };
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
-        Ok(Ok((tree, method))) => {
-            let base = below_drive(&root);
+        Ok(Ok(((tree, method), history))) => {
+            let (drive, base) = (drive_of(&root), below_drive(&root));
             let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method);
             if let Ok(mut last) = scans.last.lock() {
-                *last = Some(Arc::new(LastScan { tree, base }));
+                *last = Some(Arc::new(LastScan {
+                    tree,
+                    drive,
+                    base,
+                    history,
+                }));
             }
             Ok(summary)
         }
@@ -172,7 +195,7 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
     tauri::async_runtime::spawn_blocking(move || {
         let folder = find_folder(&last.tree, &path).ok_or("not_found")?;
         let at: Vec<String> = last.base.iter().chain(&path).cloned().collect();
-        Ok(list_entries(folder, &at, ENTRIES_LIMIT))
+        Ok(list_entries(folder, &last.place(&at), ENTRIES_LIMIT))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -184,7 +207,7 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
-        largest_files(&last.tree, &last.base, LARGEST_FILES_LIMIT)
+        largest_files(&last.tree, &last.place(&last.base), LARGEST_FILES_LIMIT)
     })
     .await
     .map_err(|_| "failed".to_owned())

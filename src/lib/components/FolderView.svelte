@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
-  import { formatDate, joinPath, loadEntries, type Listing } from "$lib/scan";
+  import { joinPath, loadEntries, type Listing } from "$lib/scan";
+  import { openedLine } from "$lib/opened";
   import Breadcrumbs from "./Breadcrumbs.svelte";
   import SafetyMark from "./SafetyMark.svelte";
 
@@ -19,6 +20,7 @@
   });
 
   let biggest = $derived(listing?.entries[0]?.bytes ?? 0);
+  const now = Date.now() / 1000;
 
   function open(name: string) {
     path = [...path, name];
@@ -48,14 +50,16 @@
         {:else if entry.is_folder}
           <button type="button" class="row" onclick={() => open(entry.name)}>
             <span class="text"><span class="name">Папка · {entry.name}</span><span class="what">{entry.class.what}</span></span>
-            <span class="meta">файлів: {entry.file_count.toLocaleString("uk-UA")}</span>
+            <span class="meta">
+              файлів: {entry.file_count.toLocaleString("uk-UA")}{entry.opened ? ` · ${openedLine(entry.opened, null, now)}` : ""}
+            </span>
             <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
           </button>
         {:else}
           <div class="row">
             <span class="text"><span class="name">{entry.name}</span><span class="what">{entry.class.what}</span></span>
-            <span class="meta">{formatDate(entry.modified) ? `змінено ${formatDate(entry.modified)}` : ""}</span>
+            <span class="meta">{openedLine(entry.opened, entry.modified, now)}</span>
             <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
           </div>

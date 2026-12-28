@@ -1,11 +1,13 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
-  import { formatDate, joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
+  import { joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
+  import { openedLine } from "$lib/opened";
   import SafetyMark from "./SafetyMark.svelte";
 
   let { root, onopen }: { root: string; onopen: (folders: string[]) => void } = $props();
 
   let files = $state<FileHit[] | null>(null);
+  const now = Date.now() / 1000;
 
   $effect(() => {
     loadBiggestFiles().then((result) => (files = result));
@@ -23,7 +25,7 @@
         <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
           <span class="text">
             <span class="name">{file.name}</span>
-            <span class="where">{joinPath(root, file.folders)}{file.modified !== null ? ` · змінено ${formatDate(file.modified)}` : ""}</span>
+            <span class="where">{joinPath(root, file.folders)}{openedLine(file.opened, file.modified, now) ? ` · ${openedLine(file.opened, file.modified, now)}` : ""}</span>
             <span class="where">{file.class.what}</span>
           </span>
           <span class="end">

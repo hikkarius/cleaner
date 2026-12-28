@@ -631,6 +631,14 @@ pub fn classify(path: &[String], is_folder: bool) -> Class {
     }
 }
 
+/// The drive of `root` as `C:`; empty when `root` does not start with a drive letter.
+pub fn drive_of(root: &str) -> String {
+    match root.as_bytes() {
+        [letter, b':', ..] if letter.is_ascii_alphabetic() => root[..2].to_ascii_uppercase(),
+        _ => String::new(),
+    }
+}
+
 /// The folder names of `root` below its drive: `[]` for `C:\\`, `["Users", "artur"]` for `C:\\Users\\artur`.
 pub fn below_drive(root: &str) -> Vec<String> {
     let rest = match root.as_bytes() {
@@ -800,6 +808,8 @@ mod tests {
         assert!(below_drive("C:\\").is_empty());
         assert_eq!(below_drive("C:\\Users\\artur\\"), ["Users", "artur"]);
         assert_eq!(below_drive("D:"), Vec::<String>::new());
+        assert_eq!(drive_of("c:\\Users"), "C:");
+        assert_eq!(drive_of("\\\\server\\share"), "");
     }
 
     #[test]
