@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
   import { joinPath, loadEntries, type Listing } from "$lib/scan";
-  import { openedLine } from "$lib/opened";
+  import { folderOpenedLine, openedLine } from "$lib/opened";
   import Breadcrumbs from "./Breadcrumbs.svelte";
   import SafetyMark from "./SafetyMark.svelte";
 
@@ -51,7 +51,7 @@
           <button type="button" class="row" onclick={() => open(entry.name)}>
             <span class="text"><span class="name">Папка · {entry.name}</span><span class="what">{entry.class.what}</span></span>
             <span class="meta">
-              файлів: {entry.file_count.toLocaleString("uk-UA")}{entry.opened ? ` · ${openedLine(entry.opened, null, now)}` : ""}
+              файлів: {entry.file_count.toLocaleString("uk-UA")}{entry.opened ? ` · ${folderOpenedLine(entry.opened, now)}` : ""}
             </span>
             <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>

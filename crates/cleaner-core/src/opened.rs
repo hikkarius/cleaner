@@ -81,7 +81,7 @@ impl History {
             if !is_link {
                 continue;
             }
-            let (Ok(bytes), Some(changed)) = (std::fs::read(&path), modified(&path)) else {
+            let (Ok(bytes), Some(changed)) = (std::fs::read(&path), modified(&entry)) else {
                 continue;
             };
             if let Some(target) = link_target(&bytes) {
@@ -91,20 +91,35 @@ impl History {
     }
 
     /// Adds the programs in `folder` (`C:\Windows\Prefetch`): `CHROME.EXE-1A2B3C4D.pf` changed when
-    /// chrome.exe last started.
+    /// chrome.exe last started. The hash stands for the program's own folder, so a name found with
+    /// two hashes (`setup.exe` from two places) is left out: its date could be another file's.
     #[cfg(any(windows, test))]
     fn read_prefetch(&mut self, folder: &Path) {
         let Ok(entries) = std::fs::read_dir(folder) else {
             return;
         };
+        let mut hashes: HashMap<String, String> = HashMap::new();
+        let mut shared = std::collections::HashSet::new();
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if let (Some(program), Some(changed)) =
-                (prefetch_program(&name), modified(&entry.path()))
-            {
-                newest(&mut self.programs, program, changed);
+            let Some((program, hash)) = prefetch_program(&name) else {
+                continue;
+            };
+            let Some(changed) = modified(&entry) else {
+                continue;
+            };
+            match hashes.get(&program) {
+                Some(seen) if *seen != hash => {
+                    shared.insert(program.clone());
+                }
+                Some(_) => {}
+                None => {
+                    hashes.insert(program.clone(), hash);
+                }
             }
+            newest(&mut self.programs, program, changed);
         }
+        self.programs.retain(|program, _| !shared.contains(program));
     }
 
     /// When the file at `path` (a full path such as `C:\Users\a\b.docx`) was last opened, if any
@@ -157,20 +172,22 @@ fn newest(map: &mut HashMap<String, u64>, key: String, at: u64) {
 }
 
 #[cfg(any(windows, test))]
-fn modified(path: &Path) -> Option<u64> {
-    let time = std::fs::metadata(path).ok()?.modified().ok()?;
+fn modified(entry: &std::fs::DirEntry) -> Option<u64> {
+    // On Windows the folder listing already holds the times, so this costs no extra read.
+    let time = entry.metadata().ok()?.modified().ok()?;
     time.duration_since(std::time::UNIX_EPOCH)
         .ok()
         .map(|d| d.as_secs())
 }
 
-/// `chrome.exe` from `CHROME.EXE-1A2B3C4D.pf`; `None` for anything else.
+/// `("chrome.exe", "1a2b3c4d")` from `CHROME.EXE-1A2B3C4D.pf`; `None` for anything else.
 #[cfg(any(windows, test))]
-fn prefetch_program(file_name: &str) -> Option<String> {
+fn prefetch_program(file_name: &str) -> Option<(String, String)> {
     let stem = file_name.strip_suffix(".pf")?;
     let (program, hash) = stem.rsplit_once('-')?;
     let is_hash = hash.len() == 8 && hash.chars().all(|c| c.is_ascii_hexdigit());
-    (is_hash && program.to_lowercase().ends_with(".exe")).then(|| program.to_lowercase())
+    let program = program.to_lowercase();
+    (is_hash && program.ends_with(".exe")).then(|| (program, hash.to_ascii_lowercase()))
 }
 
 /// The local path a Windows shortcut (`.lnk`) points to, read from its LinkInfo as the
@@ -207,9 +224,7 @@ fn link_target(bytes: &[u8]) -> Option<String> {
         let at = info.checked_add(offset as usize)?;
         (at < info_end).then_some(at)
     };
-    // The Unicode copy, when the shortcut has one, then the one in the system's code page.
-    if header >= 0x24 {
-        let at = base(u32_at(info + 28)?)?;
+    let wide = |at: usize| -> Option<String> {
         let units: Vec<u16> = bytes
             .get(at..info_end)?
             .as_chunks::<2>()
@@ -218,16 +233,37 @@ fn link_target(bytes: &[u8]) -> Option<String> {
             .map(|pair| u16::from_le_bytes(*pair))
             .take_while(|&unit| unit != 0)
             .collect();
-        return String::from_utf16(&units).ok();
-    }
-    let at = base(u32_at(info + 16)?)?;
-    let text: Vec<u8> = bytes
-        .get(at..info_end)?
-        .iter()
-        .copied()
-        .take_while(|&byte| byte != 0)
-        .collect();
-    decode_code_page(&text)
+        String::from_utf16(&units).ok()
+    };
+    let narrow = |at: usize| -> Option<String> {
+        let text: Vec<u8> = bytes
+            .get(at..info_end)?
+            .iter()
+            .copied()
+            .take_while(|&byte| byte != 0)
+            .collect();
+        decode_code_page(&text)
+    };
+    // The full path is the local base path followed by the common suffix (usually empty). The
+    // Unicode copies come first when the shortcut has them, then those in the system's code page.
+    let unicode = |field: usize| {
+        (header >= 0x24)
+            .then(|| u32_at(info + field))
+            .flatten()
+            .filter(|&offset| offset != 0)
+    };
+    let base_path = match unicode(28) {
+        Some(offset) => wide(base(offset)?)?,
+        None => narrow(base(u32_at(info + 16)?)?)?,
+    };
+    let suffix = match unicode(32) {
+        Some(offset) => base(offset).and_then(wide),
+        None => u32_at(info + 24)
+            .filter(|&offset| offset != 0)
+            .and_then(base)
+            .and_then(narrow),
+    };
+    Some(base_path + suffix.as_deref().unwrap_or_default())
 }
 
 /// Text in the system's code page (Cyrillic folder names are in cp1251 on a Ukrainian Windows).
@@ -280,6 +316,9 @@ mod win {
         let flags = MULTI_BYTE_TO_WIDE_CHAR_FLAGS(0);
         // SAFETY: the first call only measures; the second writes at most `len` units into `wide`.
         let len = unsafe { MultiByteToWideChar(CP_ACP, flags, text, None) };
+        if len <= 0 {
+            return None;
+        }
         let mut wide = vec![0u16; usize::try_from(len).ok()?];
         let written = unsafe { MultiByteToWideChar(CP_ACP, flags, text, Some(&mut wide)) };
         wide.truncate(usize::try_from(written).ok()?);
@@ -336,6 +375,28 @@ mod tests {
     }
 
     #[test]
+    fn adds_the_common_suffix_and_falls_back_to_the_code_page() {
+        // `C:\\Users\\` + `a\\b.txt`, as the specification allows: patch the suffix offset to a
+        // second string after the base path.
+        let mut bytes = shortcut("C:\\Users\\", false);
+        let info = 0x4C + 4;
+        bytes.extend_from_slice(b"a\\b.txt\0");
+        let size = (bytes.len() - info) as u32;
+        bytes[info..info + 4].copy_from_slice(&size.to_le_bytes());
+        let suffix_at = (bytes.len() - info - 8) as u32;
+        bytes[info + 24..info + 28].copy_from_slice(&suffix_at.to_le_bytes());
+        assert_eq!(link_target(&bytes).as_deref(), Some("C:\\Users\\a\\b.txt"));
+
+        // A Unicode-sized header whose Unicode offset is 0 uses the code-page path.
+        let mut zero = shortcut("C:\\x.txt", true);
+        let path_at = 0x24u32;
+        zero[info + 16..info + 20].copy_from_slice(&path_at.to_le_bytes());
+        zero[info + 28..info + 32].copy_from_slice(&0u32.to_le_bytes());
+        // The Unicode text read as single bytes stops at the first zero: just "C".
+        assert_eq!(link_target(&zero).as_deref(), Some("C"));
+    }
+
+    #[test]
     fn refuses_what_is_not_a_shortcut() {
         assert_eq!(link_target(b"not a shortcut"), None);
         assert_eq!(link_target(&[]), None);
@@ -350,12 +411,13 @@ mod tests {
 
     #[test]
     fn knows_a_program_from_its_prefetch_file() {
+        let name = |file: &str| prefetch_program(file).map(|(program, _)| program);
         assert_eq!(
-            prefetch_program("CHROME.EXE-1A2B3C4D.pf").as_deref(),
+            name("CHROME.EXE-1A2B3C4D.pf").as_deref(),
             Some("chrome.exe")
         );
         assert_eq!(
-            prefetch_program("MY-TOOL.EXE-0000ABCD.pf").as_deref(),
+            name("MY-TOOL.EXE-0000ABCD.pf").as_deref(),
             Some("my-tool.exe")
         );
         assert_eq!(prefetch_program("Layout.ini"), None);
@@ -444,6 +506,9 @@ mod tests {
         )
         .expect("write");
         let prefetch = tempfile::tempdir().expect("temp dir");
+        // Two programs called setup.exe in two places: neither date can be trusted.
+        std::fs::write(prefetch.path().join("SETUP.EXE-11111111.pf"), b"").expect("write");
+        std::fs::write(prefetch.path().join("SETUP.EXE-22222222.pf"), b"").expect("write");
         std::fs::write(prefetch.path().join("CODE.EXE-12345678.pf"), b"").expect("write");
 
         let mut history = History::default();
@@ -453,6 +518,7 @@ mod tests {
         assert_eq!(history.recent.len(), 1);
         assert!(history.recent.contains_key(r"c:\x\plan.docx"));
         assert!(history.programs.contains_key("code.exe"));
+        assert!(!history.programs.contains_key("setup.exe"));
     }
 
     #[test]
