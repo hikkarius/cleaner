@@ -11,7 +11,7 @@
   const FILE_COLOUR = "#2a2f3a";
   const REST_COLOUR = "#20242c";
 
-  type Piece = { name: string; bytes: number; folder: boolean; open: boolean; colour: string };
+  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; colour: string };
 
   let listing = $state<Listing | null>(null);
   let missing = $state(false);
@@ -32,6 +32,7 @@
     const pieces: { value: number; item: Piece }[] = listing.entries.map((e, i) => ({
       value: e.bytes,
       item: {
+        key: `entry:${e.name}`,
         name: e.name,
         bytes: e.bytes,
         folder: e.is_folder,
@@ -43,13 +44,13 @@
       const name = `Ще ${listing.hidden_count.toLocaleString("uk-UA")} дрібних`;
       pieces.push({
         value: listing.hidden_bytes,
-        item: { name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST_COLOUR },
+        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST_COLOUR },
       });
     }
     return squarify(pieces, { x: 0, y: 0, w: width, h: height }).map((tile) => ({
       ...tile,
       label: `${tile.item.folder ? "Папка " : ""}${tile.item.name}, ${formatBytes(tile.item.bytes)}`,
-      roomy: tile.w >= 72 && tile.h >= 40,
+      roomy: tile.w >= 72 && tile.h >= 52,
     }));
   });
 
@@ -66,11 +67,11 @@
   <p class="quiet">Тут нічого не займає місця.</p>
 {:else}
   <div class="map" bind:clientWidth={width} bind:clientHeight={height}>
-    {#each tiles as tile (tile.item.name)}
+    {#each tiles as tile (tile.item.key)}
       {#if tile.item.open}
         <button
           type="button"
-          class="tile"
+          class={["tile", { roomy: tile.roomy }]}
           style:left="{tile.x}px"
           style:top="{tile.y}px"
           style:width="{tile.w}px"
@@ -118,13 +119,19 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-    padding: 8px 10px;
-    border: 1px solid #0e1014;
-    border-radius: 6px;
+    padding: 0;
+    border: 0;
+    /* An edge that takes no space, so even a 1 px tile keeps exactly its own slot. */
+    box-shadow: inset 0 0 0 1px #0e1014;
+    border-radius: 4px;
     color: #e8eaf0;
     font: inherit;
     text-align: left;
     overflow: hidden;
+  }
+
+  .tile.roomy {
+    padding: 8px 10px;
   }
 
   button.tile {
