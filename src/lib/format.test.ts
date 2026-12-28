@@ -26,6 +26,10 @@ describe("formatBytes", () => {
     expect(formatBytes(1024 * GB)).toBe("1 ТБ");
   });
 
+  it("never shows 1024 of a unit after rounding", () => {
+    expect(formatBytes(1023.95 * 1024)).toBe("1 МБ");
+  });
+
   it("treats a negative value as zero", () => {
     expect(formatBytes(-5)).toBe("0 Б");
   });

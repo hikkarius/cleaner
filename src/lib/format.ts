@@ -11,7 +11,14 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     unit += 1;
   }
-  const digits = unit === 0 || value >= 100 ? 0 : 1;
+  let digits = unit === 0 || value >= 100 ? 0 : 1;
+  // 1023,95 КБ would round to "1024 КБ": show it as "1 МБ" instead.
+  const scale = 10 ** digits;
+  if (Math.round(value * scale) / scale >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+    digits = 1;
+  }
   const text = new Intl.NumberFormat("uk-UA", {
     maximumFractionDigits: digits,
     useGrouping: false,
