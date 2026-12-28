@@ -156,6 +156,66 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
     folder
 }
 
+/// One entry directly inside the scanned folder: a folder with all it holds, or a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Item {
+    pub name: String,
+    pub bytes: u64,
+    pub is_folder: bool,
+}
+
+/// What the window shows when a scan is done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ScanSummary {
+    pub root: String,
+    pub bytes: u64,
+    pub file_count: u64,
+    pub folder_count: u64,
+    /// Folders that could not be read (usually system folders without administrator rights).
+    pub skipped: u64,
+    pub elapsed_ms: u64,
+    /// The biggest entries directly inside the scanned folder, biggest first.
+    pub largest: Vec<Item>,
+}
+
+impl ScanSummary {
+    pub fn new(
+        root: String,
+        tree: &FolderNode,
+        progress: &ScanProgress,
+        elapsed_ms: u64,
+        limit: usize,
+    ) -> Self {
+        Self {
+            root,
+            bytes: tree.bytes,
+            file_count: tree.file_count,
+            folder_count: tree.folder_count,
+            skipped: progress.snapshot().skipped,
+            elapsed_ms,
+            largest: largest_items(tree, limit),
+        }
+    }
+}
+
+/// The `limit` biggest folders and files directly inside `folder`, biggest first; ties by name.
+pub fn largest_items(folder: &FolderNode, limit: usize) -> Vec<Item> {
+    let folders = folder.folders.iter().map(|f| Item {
+        name: f.name.clone(),
+        bytes: f.bytes,
+        is_folder: true,
+    });
+    let files = folder.files.iter().map(|f| Item {
+        name: f.name.clone(),
+        bytes: f.bytes,
+        is_folder: false,
+    });
+    let mut items: Vec<Item> = folders.chain(files).collect();
+    items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+    items.truncate(limit);
+    items
+}
+
 fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
     time.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
@@ -215,6 +275,42 @@ mod tests {
         assert_eq!(snap.bytes, 22);
         assert_eq!(snap.folders, 4); // root, docs, deep, empty
         assert_eq!(snap.skipped, 0);
+    }
+
+    #[test]
+    fn lists_the_biggest_entries_first() {
+        let dir = sample();
+        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        let items = largest_items(&tree, 2);
+        assert_eq!(
+            items,
+            vec![
+                Item {
+                    name: "docs".into(),
+                    bytes: 12,
+                    is_folder: true
+                },
+                Item {
+                    name: "a.bin".into(),
+                    bytes: 10,
+                    is_folder: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn summary_carries_the_totals() {
+        let dir = sample();
+        let progress = ScanProgress::default();
+        let tree = scan(dir.path(), &progress).expect("scans");
+        let summary = ScanSummary::new("X:\\".into(), &tree, &progress, 42, 10);
+        assert_eq!(
+            (summary.bytes, summary.file_count, summary.folder_count),
+            (22, 3, 3)
+        );
+        assert_eq!((summary.skipped, summary.elapsed_ms), (0, 42));
+        assert_eq!(summary.largest.len(), 3);
     }
 
     #[test]

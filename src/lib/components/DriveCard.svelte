@@ -2,7 +2,7 @@
   import { driveLetter, driveName, usedPercent, type Drive } from "$lib/drives";
   import { formatBytes } from "$lib/format";
 
-  let { drive }: { drive: Drive } = $props();
+  let { drive, scanning, onscan }: { drive: Drive; scanning: boolean; onscan: (root: string) => void } = $props();
 
   const RADIUS = 34;
   const CIRCLE = 2 * Math.PI * RADIUS;
@@ -21,6 +21,7 @@
     <h2>{driveLetter(drive)} · {driveName(drive)}</h2>
     <p>{formatBytes(drive.used_bytes)} з {formatBytes(drive.total_bytes)}</p>
     <p class={{ warn: nearlyFull }}>Вільно {formatBytes(drive.free_bytes)}</p>
+    <button type="button" disabled={scanning} onclick={() => onscan(drive.root)}>Сканувати {driveLetter(drive)}</button>
   </div>
 </article>
 
@@ -77,6 +78,26 @@
   p {
     margin: 0;
     color: #9aa3b2;
+  }
+
+  button {
+    align-self: flex-start;
+    margin-top: 6px;
+    min-height: 44px;
+    padding: 0 16px;
+    border-radius: 10px;
+    border: 0;
+    background: #2dd4bf;
+    color: #0e1014;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  button:disabled {
+    background: #262b36;
+    color: #9aa3b2;
+    cursor: default;
   }
 
   .warn {

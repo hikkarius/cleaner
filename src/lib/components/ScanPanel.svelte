@@ -1,0 +1,171 @@
+<script lang="ts">
+  import { formatBytes } from "$lib/format";
+  import { formatDuration, type ScanProgress, type ScanSummary } from "$lib/scan";
+
+  let {
+    root,
+    progress,
+    summary,
+    message,
+    oncancel,
+  }: {
+    root: string;
+    progress: ScanProgress | null;
+    summary: ScanSummary | null;
+    message: string;
+    oncancel: () => void;
+  } = $props();
+
+  let biggest = $derived(summary?.largest[0]?.bytes ?? 0);
+</script>
+
+<section class="panel" aria-live="polite" aria-label="Сканування {root}">
+  {#if summary}
+    <div class="head">
+      <h2>Що займає {root}</h2>
+      <p>
+        {formatBytes(summary.bytes)} у {summary.file_count.toLocaleString("uk-UA")} файлах ·
+        {formatDuration(summary.elapsed_ms)}
+      </p>
+    </div>
+    {#if summary.skipped > 0}
+      <p class="quiet">
+        Не вдалося прочитати папок: {summary.skipped}. Це системні папки, для них потрібні права адміністратора.
+      </p>
+    {/if}
+    <ol class="items">
+      {#each summary.largest as item (item.name)}
+        <li>
+          <span class="name">{item.is_folder ? "Папка" : "Файл"} · {item.name}</span>
+          <span class="size">{formatBytes(item.bytes)}</span>
+          <span class="bar" style:width="{biggest > 0 ? (item.bytes / biggest) * 100 : 0}%"></span>
+        </li>
+      {/each}
+    </ol>
+  {:else if message}
+    <p>{message}</p>
+  {:else}
+    <div class="head">
+      <h2>Сканую {root}</h2>
+      <button type="button" onclick={oncancel}>Зупинити</button>
+    </div>
+    <p>
+      {formatBytes(progress?.bytes ?? 0)} · файлів: {(progress?.files ?? 0).toLocaleString("uk-UA")} · папок:
+      {(progress?.folders ?? 0).toLocaleString("uk-UA")}
+    </p>
+    <div class="running" aria-hidden="true"></div>
+  {/if}
+</section>
+
+<style>
+  .panel {
+    padding: 18px;
+    border-radius: 16px;
+    background: #171a21;
+    border: 1px solid #232833;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0;
+    color: #9aa3b2;
+  }
+
+  .quiet {
+    font-size: 13px;
+  }
+
+  button {
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 10px;
+    border: 1px solid #2e3441;
+    background: #1e232d;
+    color: #e8eaf0;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .running {
+    height: 6px;
+    border-radius: 3px;
+    background: linear-gradient(90deg, #262b36 0%, #2dd4bf 50%, #262b36 100%);
+    background-size: 200% 100%;
+    animation: slide 1.4s linear infinite;
+  }
+
+  @keyframes slide {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: 0 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .running {
+      animation: none;
+      background: #2dd4bf;
+    }
+  }
+
+  .items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  li {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .name,
+  .size {
+    position: relative;
+    z-index: 1;
+  }
+
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .size {
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+
+  .bar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: #1f4e52;
+    border-radius: 8px;
+  }
+</style>

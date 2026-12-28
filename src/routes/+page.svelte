@@ -2,11 +2,33 @@
   import { onMount } from "svelte";
   import { loadAppInfo, type AppInfo } from "$lib/app-info";
   import { loadDrives, type Drive } from "$lib/drives";
+  import { cancelScan, failureMessage, onScanProgress, startScan, type ScanProgress, type ScanSummary } from "$lib/scan";
   import DriveCard from "$lib/components/DriveCard.svelte";
+  import ScanPanel from "$lib/components/ScanPanel.svelte";
 
   let info = $state<AppInfo | null>(null);
   let drives = $state<Drive[]>([]);
   let loading = $state(true);
+
+  let scanRoot = $state<string | null>(null);
+  let scanning = $state(false);
+  let progress = $state<ScanProgress | null>(null);
+  let summary = $state<ScanSummary | null>(null);
+  let message = $state("");
+
+  async function scan(root: string) {
+    scanRoot = root;
+    scanning = true;
+    progress = null;
+    summary = null;
+    message = "";
+    const stop = await onScanProgress((p) => (progress = p));
+    const outcome = await startScan(root);
+    stop();
+    if (outcome.ok) summary = outcome.summary;
+    else message = failureMessage(outcome.failure);
+    scanning = false;
+  }
 
   onMount(async () => {
     [info, drives] = await Promise.all([loadAppInfo(), loadDrives()]);
@@ -29,10 +51,14 @@
   {:else}
     <section aria-label="Диски" class="drives">
       {#each drives as drive (drive.root)}
-        <DriveCard {drive} />
+        <DriveCard {drive} {scanning} onscan={scan} />
       {/each}
     </section>
-    <p class="note">Сканування папок і файлів з'явиться в наступних версіях.</p>
+    {#if scanRoot}
+      <ScanPanel root={scanRoot} {progress} {summary} {message} oncancel={cancelScan} />
+    {:else}
+      <p class="note">Натисни «Сканувати», щоб побачити, що займає диск. Програма нічого не змінює і не видаляє.</p>
+    {/if}
   {/if}
 </main>
 
