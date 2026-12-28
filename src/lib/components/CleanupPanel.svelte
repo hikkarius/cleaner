@@ -2,6 +2,7 @@
   import { formatBytes } from "$lib/format";
   import { formatDate } from "$lib/scan";
   import {
+    chosenItems,
     chosenTotal,
     groupState,
     initialSelection,
@@ -16,6 +17,7 @@
   let { onrescan }: { onrescan: () => void } = $props();
 
   let groups = $state<CleanupGroup[] | null>(null);
+  let generation = $state(0);
   let failed = $state(false);
   let selected = $state(new Set<number>());
   let open = $state(new Set<string>());
@@ -25,16 +27,26 @@
 
   $effect(() => {
     loadCleanup().then((result) => {
-      groups = result;
+      groups = result?.groups ?? null;
+      generation = result?.generation ?? 0;
       failed = result === null;
-      selected = initialSelection(result ?? []);
+      selected = initialSelection(groups ?? []);
     });
   });
+
+  /** How many names of each group the confirmation lists before "і ще". */
+  const CONFIRM_NAMES = 5;
 
   let total = $derived(chosenTotal(selected, groups ?? []));
   /** What is chosen in each group, for the confirmation. */
   let perGroup = $derived(
-    (groups ?? []).map((group) => ({ group, chosen: chosenTotal(selected, [group]) })).filter((g) => g.chosen.count > 0),
+    (groups ?? [])
+      .map((group) => ({
+        group,
+        chosen: chosenTotal(selected, [group]),
+        names: chosenItems(selected, group, CONFIRM_NAMES),
+      }))
+      .filter((g) => g.chosen.count > 0),
   );
 
   function toggleOpen(name: string) {
@@ -47,7 +59,7 @@
   async function confirm() {
     dialog?.close();
     working = true;
-    outcome = await recycleItems([...selected]);
+    outcome = await recycleItems(generation, [...selected]);
     failed = outcome === null;
     working = false;
   }
@@ -58,8 +70,8 @@
     <p class="big">У Кошику: {outcome.recycled.toLocaleString("uk-UA")} на {formatBytes(outcome.recycled_bytes)}.</p>
     {#if outcome.skipped > 0}
       <p>
-        Пропущено: {outcome.skipped.toLocaleString("uk-UA")}. Ці файли зараз відкриті, змінились після сканування або
-        вже не підходять під правила.
+        Залишились на місці: {outcome.skipped.toLocaleString("uk-UA")}. Вони зараз відкриті, змінились після сканування,
+        не вміщаються в Кошик або вже не підходять під правила. Назавжди програма нічого не видаляє.
       </p>
     {/if}
     <p>Усе можна повернути з Кошика. Щоб побачити нові розміри, проскануй диск ще раз.</p>
@@ -135,8 +147,20 @@
 <dialog bind:this={dialog} aria-labelledby="confirm-title">
   <h2 id="confirm-title">Перемістити в Кошик?</h2>
   <ul class="summary">
-    {#each perGroup as { group, chosen } (group.group)}
-      <li><span>{group.title}: {chosen.count.toLocaleString("uk-UA")}</span><span>{formatBytes(chosen.bytes)}</span></li>
+    {#each perGroup as { group, chosen, names } (group.group)}
+      <li>
+        <div class="row">
+          <span>{group.title}: {chosen.count.toLocaleString("uk-UA")}</span><span>{formatBytes(chosen.bytes)}</span>
+        </div>
+        <ul class="names">
+          {#each names.shown as item (item.id)}
+            <li title={item.path}>{item.path}</li>
+          {/each}
+          {#if names.more > 0}
+            <li class="more">і ще {names.more.toLocaleString("uk-UA")}</li>
+          {/if}
+        </ul>
+      </li>
     {/each}
   </ul>
   <p class="sum">Разом: <strong>{formatBytes(total.bytes)}</strong></p>
@@ -179,11 +203,29 @@
   .head,
   .items li,
   .bar,
-  .summary li {
+  .summary .row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+  }
+
+  .names {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0 0 0 12px;
+    font-size: 0.85em;
+    color: #9aa3b2;
+  }
+
+  .names li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .names .more {
+    font-style: italic;
   }
 
   .check {

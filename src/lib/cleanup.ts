@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-type CleanupItem = {
+export type CleanupItem = {
   id: number;
   group: GroupName;
   path: string;
@@ -24,21 +24,34 @@ export type CleanupGroup = {
 };
 
 /** What came of a clean-up, as the Rust core's `clean::Outcome`. */
-export type Outcome = { recycled: number; recycled_bytes: number; skipped: number };
+export type Outcome = {
+  recycled: number;
+  recycled_bytes: number;
+  skipped: number;
+};
+
+/** The offer of the "can be cleaned" screen, as the Rust core's `clean::CleanupOffer`. */
+export type CleanupOffer = { generation: number; groups: CleanupGroup[] };
 
 /** What the last scan found that can be cleaned; null if there is no scan or it failed. */
-export async function loadCleanup(): Promise<CleanupGroup[] | null> {
+export async function loadCleanup(): Promise<CleanupOffer | null> {
   try {
-    return await invoke<CleanupGroup[]>("cleanup_plan");
+    return await invoke<CleanupOffer>("cleanup_plan");
   } catch {
     return null;
   }
 }
 
-/** Sends the chosen items to the Recycle Bin; null if it could not run (for example, no plan). */
-export async function recycleItems(ids: number[]): Promise<Outcome | null> {
+/**
+ * Sends the chosen items of the offer made in `generation` to the Recycle Bin; null if it could not
+ * run (for example, a new scan started since).
+ */
+export async function recycleItems(
+  generation: number,
+  ids: number[],
+): Promise<Outcome | null> {
   try {
-    return await invoke<Outcome>("recycle_items", { ids });
+    return await invoke<Outcome>("recycle_items", { generation, ids });
   } catch {
     return null;
   }
@@ -50,7 +63,11 @@ export function initialSelection(groups: CleanupGroup[]): Set<number> {
 }
 
 /** The selection with the whole group in or out. */
-export function setGroup(selected: Set<number>, group: CleanupGroup, on: boolean): Set<number> {
+export function setGroup(
+  selected: Set<number>,
+  group: CleanupGroup,
+  on: boolean,
+): Set<number> {
   const next = new Set(selected);
   for (const id of group.ids) {
     if (on) next.add(id);
@@ -60,7 +77,11 @@ export function setGroup(selected: Set<number>, group: CleanupGroup, on: boolean
 }
 
 /** The selection with one item in or out. */
-export function setItem(selected: Set<number>, id: number, on: boolean): Set<number> {
+export function setItem(
+  selected: Set<number>,
+  id: number,
+  on: boolean,
+): Set<number> {
   const next = new Set(selected);
   if (on) next.add(id);
   else next.delete(id);
@@ -68,7 +89,10 @@ export function setItem(selected: Set<number>, id: number, on: boolean): Set<num
 }
 
 /** How a group stands: all of it, part of it, or none. */
-export function groupState(selected: Set<number>, group: CleanupGroup): "all" | "some" | "none" {
+export function groupState(
+  selected: Set<number>,
+  group: CleanupGroup,
+): "all" | "some" | "none" {
   const count = group.ids.filter((id) => selected.has(id)).length;
   if (count === 0) return "none";
   return count === group.ids.length ? "all" : "some";
@@ -78,12 +102,16 @@ export function groupState(selected: Set<number>, group: CleanupGroup): "all" | 
  * The size and count of what is chosen. Items beyond the listed ones are only ever chosen with their
  * whole group, so their size is the group's total less the listed items.
  */
-export function chosenTotal(selected: Set<number>, groups: CleanupGroup[]): { bytes: number; count: number } {
+export function chosenTotal(
+  selected: Set<number>,
+  groups: CleanupGroup[],
+): { bytes: number; count: number } {
   let bytes = 0;
   let count = 0;
   for (const group of groups) {
     const listed = new Set(group.items.map((i) => i.id));
-    for (const item of group.items) if (selected.has(item.id)) bytes += item.bytes;
+    for (const item of group.items)
+      if (selected.has(item.id)) bytes += item.bytes;
     const unlisted = group.ids.filter((id) => !listed.has(id));
     if (unlisted.length > 0 && unlisted.every((id) => selected.has(id))) {
       bytes += group.bytes - group.items.reduce((sum, i) => sum + i.bytes, 0);
@@ -91,4 +119,19 @@ export function chosenTotal(selected: Set<number>, groups: CleanupGroup[]): { by
     count += group.ids.filter((id) => selected.has(id)).length;
   }
   return { bytes, count };
+}
+
+/**
+ * The chosen items of `group` for the confirmation: up to `max` of the listed ones by name, and how
+ * many more are chosen besides.
+ */
+export function chosenItems(
+  selected: Set<number>,
+  group: CleanupGroup,
+  max: number,
+): { shown: CleanupItem[]; more: number } {
+  const chosen = group.items.filter((item) => selected.has(item.id));
+  const count = group.ids.filter((id) => selected.has(id)).length;
+  const shown = chosen.slice(0, max);
+  return { shown, more: count - shown.length };
 }

@@ -3,9 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-const { chosenTotal, groupState, initialSelection, loadCleanup, recycleItems, setGroup, setItem } = await import(
-  "./cleanup"
-);
+const {
+  chosenItems,
+  chosenTotal,
+  groupState,
+  initialSelection,
+  loadCleanup,
+  recycleItems,
+  setGroup,
+  setItem,
+} = await import("./cleanup");
 type Group = Parameters<typeof groupState>[1];
 
 afterEach(() => invoke.mockReset());
@@ -47,15 +54,35 @@ describe("selection", () => {
 
   it("counts unlisted items only with their whole group", () => {
     let chosen = initialSelection([temp, installers]);
-    expect(chosenTotal(chosen, [temp, installers])).toEqual({ bytes: 180, count: 4 });
+    expect(chosenTotal(chosen, [temp, installers])).toEqual({
+      bytes: 180,
+      count: 4,
+    });
     chosen = setItem(chosen, 0, false);
-    expect(chosenTotal(chosen, [temp, installers])).toEqual({ bytes: 80, count: 3 });
+    expect(chosenTotal(chosen, [temp, installers])).toEqual({
+      bytes: 80,
+      count: 3,
+    });
     expect(groupState(chosen, temp)).toBe("some");
     chosen = setGroup(chosen, temp, false);
     expect(groupState(chosen, temp)).toBe("none");
     chosen = setItem(chosen, 4, true);
-    expect(chosenTotal(chosen, [temp, installers])).toEqual({ bytes: 500, count: 1 });
+    expect(chosenTotal(chosen, [temp, installers])).toEqual({
+      bytes: 500,
+      count: 1,
+    });
     expect(groupState(chosen, installers)).toBe("all");
+  });
+
+  it("names what is chosen for the confirmation and counts the rest", () => {
+    const all = initialSelection([temp]);
+    const { shown, more } = chosenItems(all, temp, 1);
+    expect(shown.map((i) => i.id)).toEqual([0]);
+    expect(more).toBe(3);
+    expect(chosenItems(setGroup(all, temp, false), temp, 5)).toEqual({
+      shown: [],
+      more: 0,
+    });
   });
 
   it("does not change the selection it was given", () => {
@@ -68,16 +95,26 @@ describe("selection", () => {
 
 describe("talking to the core", () => {
   it("asks for the plan and sends the chosen ids", async () => {
-    invoke.mockResolvedValueOnce([temp]).mockResolvedValueOnce({ recycled: 2, recycled_bytes: 150, skipped: 0 });
-    await expect(loadCleanup()).resolves.toEqual([temp]);
+    const offer = { generation: 3, groups: [temp] };
+    invoke
+      .mockResolvedValueOnce(offer)
+      .mockResolvedValueOnce({ recycled: 2, recycled_bytes: 150, skipped: 0 });
+    await expect(loadCleanup()).resolves.toEqual(offer);
     expect(invoke).toHaveBeenCalledWith("cleanup_plan");
-    await expect(recycleItems([0, 1])).resolves.toEqual({ recycled: 2, recycled_bytes: 150, skipped: 0 });
-    expect(invoke).toHaveBeenLastCalledWith("recycle_items", { ids: [0, 1] });
+    await expect(recycleItems(3, [0, 1])).resolves.toEqual({
+      recycled: 2,
+      recycled_bytes: 150,
+      skipped: 0,
+    });
+    expect(invoke).toHaveBeenLastCalledWith("recycle_items", {
+      generation: 3,
+      ids: [0, 1],
+    });
   });
 
   it("gives null when the core cannot answer", async () => {
     invoke.mockRejectedValue("no_plan");
     await expect(loadCleanup()).resolves.toBeNull();
-    await expect(recycleItems([1])).resolves.toBeNull();
+    await expect(recycleItems(1, [1])).resolves.toBeNull();
   });
 });
