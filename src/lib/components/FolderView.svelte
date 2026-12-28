@@ -2,6 +2,7 @@
   import { formatBytes } from "$lib/format";
   import { formatDate, joinPath, loadEntries, type Listing } from "$lib/scan";
   import Breadcrumbs from "./Breadcrumbs.svelte";
+  import SafetyMark from "./SafetyMark.svelte";
 
   let { root, path = $bindable() }: { root: string; path: string[] } = $props();
 
@@ -39,20 +40,23 @@
         <span class="bar" style:width="{biggest > 0 ? (entry.bytes / biggest) * 100 : 0}%"></span>
         {#if entry.is_folder && entry.unreadable}
           <div class="row">
-            <span class="name">Папка · {entry.name}</span>
+            <span class="text"><span class="name">Папка · {entry.name}</span><span class="what">{entry.class.what}</span></span>
             <span class="meta">немає доступу</span>
+            <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
           </div>
         {:else if entry.is_folder}
           <button type="button" class="row" onclick={() => open(entry.name)}>
-            <span class="name">Папка · {entry.name}</span>
+            <span class="text"><span class="name">Папка · {entry.name}</span><span class="what">{entry.class.what}</span></span>
             <span class="meta">файлів: {entry.file_count.toLocaleString("uk-UA")}</span>
+            <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
           </button>
         {:else}
           <div class="row">
-            <span class="name">{entry.name}</span>
+            <span class="text"><span class="name">{entry.name}</span><span class="what">{entry.class.what}</span></span>
             <span class="meta">{formatDate(entry.modified) ? `змінено ${formatDate(entry.modified)}` : ""}</span>
+            <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
           </div>
         {/if}
@@ -99,10 +103,10 @@
   .row {
     position: relative;
     width: 100%;
-    min-height: 44px;
+    min-height: 52px;
     box-sizing: border-box;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
     align-items: center;
     gap: 16px;
     padding: 0 12px;
@@ -121,10 +125,24 @@
     background: rgba(255, 255, 255, 0.04);
   }
 
-  .name {
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 6px 0;
+  }
+
+  .name,
+  .what {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .what {
+    color: #9aa3b2;
+    font-size: 12px;
   }
 
   .meta {

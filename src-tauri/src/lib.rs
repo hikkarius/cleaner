@@ -1,6 +1,7 @@
 //! The window: it only passes requests to `cleaner_core` and sends answers back.
 
 use cleaner_core::AppInfo;
+use cleaner_core::classify::below_drive;
 use cleaner_core::drives::Drive;
 use cleaner_core::elevation::{RelaunchError, is_elevated, relaunch_elevated};
 use cleaner_core::fast_scan::scan_best;
@@ -25,7 +26,13 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 #[derive(Default)]
 struct Scans {
     current: Mutex<Option<Arc<ScanProgress>>>,
-    last: Mutex<Option<Arc<FolderNode>>>,
+    last: Mutex<Option<Arc<LastScan>>>,
+}
+
+/// A finished scan: its tree, and the scanned folder's names below its drive, for telling what things are.
+struct LastScan {
+    tree: FolderNode,
+    base: Vec<String>,
 }
 
 /// Marks the scan as running until dropped, so every way out of `start_scan` frees the slot.
@@ -105,9 +112,10 @@ async fn start_scan(
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
         Ok(Ok((tree, method))) => {
+            let base = below_drive(&root);
             let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method);
             if let Ok(mut last) = scans.last.lock() {
-                *last = Some(Arc::new(tree));
+                *last = Some(Arc::new(LastScan { tree, base }));
             }
             Ok(summary)
         }
@@ -151,7 +159,7 @@ fn cancel_scan(scans: State<'_, Scans>) {
 }
 
 /// The last scan's tree, shared so the lock is held only for a moment.
-fn last_tree(scans: &Scans) -> Result<Arc<FolderNode>, String> {
+fn last_scan(scans: &Scans) -> Result<Arc<LastScan>, String> {
     let last = scans.last.lock().map_err(|_| "failed".to_owned())?;
     last.clone().ok_or_else(|| "no_scan".to_owned())
 }
@@ -160,10 +168,11 @@ fn last_tree(scans: &Scans) -> Result<Arc<FolderNode>, String> {
 /// Errors: `no_scan` (nothing scanned yet), `not_found` (no such folder), `failed`.
 #[tauri::command]
 async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Listing, String> {
-    let tree = last_tree(&scans)?;
+    let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let folder = find_folder(&tree, &path).ok_or("not_found")?;
-        Ok(list_entries(folder, ENTRIES_LIMIT))
+        let folder = find_folder(&last.tree, &path).ok_or("not_found")?;
+        let at: Vec<String> = last.base.iter().chain(&path).cloned().collect();
+        Ok(list_entries(folder, &at, ENTRIES_LIMIT))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -173,10 +182,12 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 /// Errors: `no_scan`, `failed`.
 #[tauri::command]
 async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
-    let tree = last_tree(&scans)?;
-    tauri::async_runtime::spawn_blocking(move || largest_files(&tree, LARGEST_FILES_LIMIT))
-        .await
-        .map_err(|_| "failed".to_owned())
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        largest_files(&last.tree, &last.base, LARGEST_FILES_LIMIT)
+    })
+    .await
+    .map_err(|_| "failed".to_owned())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+pub mod classify;
 pub mod drives;
 pub mod elevation;
 pub mod fast_scan;

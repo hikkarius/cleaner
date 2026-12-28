@@ -3,6 +3,7 @@
 //! The scan only reads. It never follows symbolic links or junctions, so nothing is counted twice and
 //! nothing outside the scanned folder is reached. Folders it may not read are counted, not fatal.
 
+use crate::classify::{Class, classify};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::fs;
@@ -245,6 +246,8 @@ pub struct Entry {
     pub modified: Option<u64>,
     /// For a folder that could not be read.
     pub unreadable: bool,
+    /// What it is and how safe it is to clean.
+    pub class: Class,
 }
 
 /// A folder's contents, biggest first, cut to a limit; what is cut is summed up.
@@ -257,31 +260,68 @@ pub struct Listing {
 }
 
 /// The folders and files directly inside `folder`, biggest first (ties by name), at most `limit`.
-pub fn list_entries(folder: &FolderNode, limit: usize) -> Listing {
-    let folders = folder.folders.iter().map(|f| Entry {
-        name: f.name.clone(),
-        bytes: f.bytes,
-        is_folder: true,
-        file_count: f.file_count,
-        modified: None,
-        unreadable: f.unreadable,
+/// `at` is the folder's own path from the drive's top (folder names), for telling what each entry is.
+pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing {
+    enum Item<'a> {
+        Folder(&'a FolderNode),
+        File(&'a FileNode),
+    }
+    fn size<'a>(item: &Item<'a>) -> (u64, &'a str) {
+        match item {
+            Item::Folder(f) => (f.bytes, f.name.as_str()),
+            Item::File(f) => (f.bytes, f.name.as_str()),
+        }
+    }
+    let mut items: Vec<Item> = folder
+        .folders
+        .iter()
+        .map(Item::Folder)
+        .chain(folder.files.iter().map(Item::File))
+        .collect();
+    items.sort_by(|a, b| {
+        let ((a_bytes, a_name), (b_bytes, b_name)) = (size(a), size(b));
+        b_bytes.cmp(&a_bytes).then_with(|| a_name.cmp(b_name))
     });
-    let files = folder.files.iter().map(|f| Entry {
-        name: f.name.clone(),
-        bytes: f.bytes,
-        is_folder: false,
-        file_count: 1,
-        modified: f.modified,
-        unreadable: false,
-    });
-    let mut entries: Vec<Entry> = folders.chain(files).collect();
-    entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-    let hidden = entries.split_off(limit.min(entries.len()));
+    let hidden = items.split_off(limit.min(items.len()));
+    // Only the entries that are shown are classified: a folder can hold hundreds of thousands.
+    let mut path = at.to_vec();
+    let entries = items
+        .into_iter()
+        .map(|item| {
+            let (name, is_folder) = match &item {
+                Item::Folder(f) => (&f.name, true),
+                Item::File(f) => (&f.name, false),
+            };
+            path.push(name.clone());
+            let class = classify(&path, is_folder);
+            path.pop();
+            match item {
+                Item::Folder(f) => Entry {
+                    name: f.name.clone(),
+                    bytes: f.bytes,
+                    is_folder: true,
+                    file_count: f.file_count,
+                    modified: None,
+                    unreadable: f.unreadable,
+                    class,
+                },
+                Item::File(f) => Entry {
+                    name: f.name.clone(),
+                    bytes: f.bytes,
+                    is_folder: false,
+                    file_count: 1,
+                    modified: f.modified,
+                    unreadable: false,
+                    class,
+                },
+            }
+        })
+        .collect();
     Listing {
         bytes: folder.bytes,
         entries,
         hidden_count: hidden.len() as u64,
-        hidden_bytes: hidden.iter().map(|e| e.bytes).sum(),
+        hidden_bytes: hidden.iter().map(|item| size(item).0).sum(),
     }
 }
 
@@ -293,11 +333,14 @@ pub struct FileHit {
     pub name: String,
     pub bytes: u64,
     pub modified: Option<u64>,
+    /// What it is and how safe it is to clean.
+    pub class: Class,
 }
 
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
 /// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
-pub fn largest_files(tree: &FolderNode, limit: usize) -> Vec<FileHit> {
+/// `base` is the tree's own path from the drive's top (folder names), for telling what each file is.
+pub fn largest_files(tree: &FolderNode, base: &[String], limit: usize) -> Vec<FileHit> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
@@ -329,11 +372,16 @@ pub fn largest_files(tree: &FolderNode, limit: usize) -> Vec<FileHit> {
     }
     let mut hits: Vec<FileHit> = best
         .into_iter()
-        .map(|Reverse((bytes, folders, name, modified))| FileHit {
-            folders,
-            name,
-            bytes,
-            modified,
+        .map(|Reverse((bytes, folders, name, modified))| {
+            let mut path: Vec<String> = base.iter().chain(&folders).cloned().collect();
+            path.push(name.clone());
+            FileHit {
+                class: classify(&path, false),
+                folders,
+                name,
+                bytes,
+                modified,
+            }
         })
         .collect();
     hits.sort_by(|a, b| {
@@ -352,6 +400,7 @@ fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::classify::Safety;
     use std::fs::File;
     use std::io::Write;
 
@@ -460,7 +509,7 @@ mod tests {
     fn lists_a_folder_biggest_first_and_sums_what_is_cut() {
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let listing = list_entries(&tree, 2);
+        let listing = list_entries(&tree, &[], 2);
         let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, vec!["docs", "a.bin"]);
         assert!(listing.entries[0].is_folder && !listing.entries[1].is_folder);
@@ -469,14 +518,37 @@ mod tests {
             (listing.hidden_count, listing.hidden_bytes, listing.bytes),
             (1, 0, 22)
         );
-        assert_eq!(list_entries(&tree, 50).hidden_count, 0);
+        assert_eq!(list_entries(&tree, &[], 50).hidden_count, 0);
+    }
+
+    #[test]
+    fn says_what_each_entry_is() {
+        let dir = sample();
+        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        let at = vec!["Windows".to_owned()];
+        let listing = list_entries(&tree, &at, 50);
+        assert!(
+            listing
+                .entries
+                .iter()
+                .all(|e| e.class.safety == Safety::Keep)
+        );
+        let hits = largest_files(&tree, &at, 1);
+        assert_eq!(hits[0].class.safety, Safety::Keep);
+        let loose = list_entries(&tree, &[], 50);
+        assert!(
+            loose
+                .entries
+                .iter()
+                .all(|e| e.class.safety == Safety::Unknown)
+        );
     }
 
     #[test]
     fn finds_the_biggest_files_anywhere() {
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let hits = largest_files(&tree, 2);
+        let hits = largest_files(&tree, &[], 2);
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].name.as_str(), hits[0].bytes), ("a.bin", 10));
         assert!(hits[0].folders.is_empty());
@@ -485,8 +557,8 @@ mod tests {
             hits[1].folders,
             vec!["docs".to_string(), "deep".to_string()]
         );
-        assert_eq!(largest_files(&tree, 10).len(), 3);
-        assert!(largest_files(&tree, 0).is_empty());
+        assert_eq!(largest_files(&tree, &[], 10).len(), 3);
+        assert!(largest_files(&tree, &[], 0).is_empty());
     }
 
     #[test]
