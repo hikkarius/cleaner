@@ -11,6 +11,7 @@
     setGroup,
     setItem,
     type CleanupGroup,
+    type NoOffer,
     type Outcome,
   } from "$lib/cleanup";
 
@@ -18,6 +19,7 @@
 
   let groups = $state<CleanupGroup[] | null>(null);
   let generation = $state(0);
+  let noOffer = $state<NoOffer | null>(null);
   let failed = $state(false);
   let selected = $state(new Set<number>());
   let open = $state(new Set<string>());
@@ -27,8 +29,10 @@
 
   $effect(() => {
     loadCleanup().then((result) => {
-      groups = result?.groups ?? null;
-      generation = result?.generation ?? 0;
+      const offer = typeof result === "object" ? result : null;
+      groups = offer?.groups ?? null;
+      generation = offer?.generation ?? 0;
+      noOffer = typeof result === "string" ? result : null;
       failed = result === null;
       selected = initialSelection(groups ?? []);
     });
@@ -44,7 +48,8 @@
       .map((group) => ({
         group,
         chosen: chosenTotal(selected, [group]),
-        names: chosenItems(selected, group, CONFIRM_NAMES),
+        // Installers are each the person's own choice, so every chosen one is named.
+        names: chosenItems(selected, group, group.group === "installers" ? Infinity : CONFIRM_NAMES),
       }))
       .filter((g) => g.chosen.count > 0),
   );
@@ -77,6 +82,15 @@
     <p>Усе можна повернути з Кошика. Щоб побачити нові розміри, проскануй диск ще раз.</p>
     <button type="button" class="primary" onclick={onrescan}>Сканувати ще раз</button>
   </div>
+{:else if noOffer === "rescan"}
+  <p class="quiet" role="status">Диск уже прибирали після цього сканування. Проскануй його ще раз, щоб побачити нові розміри.</p>
+  <button type="button" class="primary" onclick={onrescan}>Сканувати ще раз</button>
+{:else if noOffer === "other_user"}
+  <p class="quiet" role="status">
+    Програма зараз працює від імені іншого облікового запису, ніж той, у який увійшли в Windows (так буває, коли права
+    адміністратора дав інший запис). Щоб не чіпати чужі файли й чужий Кошик, прибирання тут вимкнене. Відкрий програму
+    без швидкого режиму або з запису, який має права адміністратора.
+  </p>
 {:else if failed}
   <p class="quiet" role="status">Не вдалося. Проскануй диск ще раз і спробуй знову.</p>
 {:else if groups === null}
@@ -164,7 +178,14 @@
     {/each}
   </ul>
   <p class="sum">Разом: <strong>{formatBytes(total.bytes)}</strong></p>
-  <p>Усе піде в Кошик Windows, і будь-що звідти можна повернути. Перед перенесенням програма ще раз перевірить кожен шлях.</p>
+  <p>
+    Усе піде в Кошик Windows, і будь-що звідти можна повернути. Перед перенесенням програма ще раз перевірить кожен шлях,
+    а що не вміститься в Кошик, лишиться на місці.
+  </p>
+  <p class="note">
+    Якщо Кошик уже майже повний, Windows сама звільнить місце, прибравши з нього найстаріше. Якщо там є щось потрібне,
+    спершу віднови це.
+  </p>
   <div class="actions">
     <button type="button" onclick={() => dialog?.close()}>Скасувати</button>
     <button type="button" class="primary" onclick={confirm}>Перемістити в Кошик</button>
@@ -222,6 +243,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .note {
+    color: #9aa3b2;
+    font-size: 0.9em;
   }
 
   .names .more {

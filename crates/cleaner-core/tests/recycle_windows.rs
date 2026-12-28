@@ -142,11 +142,7 @@ fn a_folder_with_a_junction_inside_is_left_and_the_target_too() {
     // The runner's temp folder is in its own profile: `C:\Users\<name>\AppData\Local\Temp`.
     let temp = plain(&std::env::temp_dir());
     let profile = plain(Path::new(&std::env::var("USERPROFILE").expect("profile")));
-    let name = profile
-        .file_name()
-        .and_then(|n| n.to_str())
-        .expect("profile name")
-        .to_owned();
+    let own = profile.to_str().expect("text").to_owned();
     assert!(temp.starts_with(&profile), "{temp:?} is in {profile:?}");
 
     let target = tempfile::tempdir().expect("temp dir");
@@ -181,7 +177,7 @@ fn a_folder_with_a_junction_inside_is_left_and_the_target_too() {
     let chosen: Vec<&Candidate> = both.iter().collect();
     let checks = Checks {
         on_fixed_drive: &is_fixed,
-        profile: Some(&name),
+        profile: Some(&own),
     };
     // A month from now, so the files made just now are old enough.
     let now = std::time::SystemTime::now()

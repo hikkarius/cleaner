@@ -7,7 +7,7 @@
 //! fixed drive, and for temporary files still be older than a week. What passes goes to the Recycle
 //! Bin, so all of it can be put back.
 
-use crate::classify::{Class, Kind, Safety, below_drive, classify};
+use crate::classify::{Class, Kind, Safety, below_drive, classify, drive_of};
 use crate::scan::FolderNode;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -140,8 +140,9 @@ pub fn summarize(plan: &[Candidate], shown: usize) -> Vec<GroupView> {
 }
 
 /// What can be cleaned under `tree`, a scan of the folder at `drive` + `below` (`C:` and the folder
-/// names below it). `profile` is the name of the person's own folder in `Users`: other people's
-/// profiles are never offered, and without it no profile is. `now` is in seconds since 1970.
+/// names below it). `profile` is the person's own folder, `C:\Users\artur`: other people's
+/// profiles, and profiles on other drives (an old Windows on a second disk), are never offered, and
+/// without it no profile is. `now` is in seconds since 1970.
 pub fn plan(
     tree: &FolderNode,
     drive: &str,
@@ -171,7 +172,7 @@ struct Where<'a> {
 }
 
 fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec<Candidate>) {
-    if !own_place(path, at.profile) {
+    if !own_place(at.drive, path, at.profile) {
         return;
     }
     // Files are judged only where the folder can hold something to clean: in temporary and cache
@@ -214,12 +215,17 @@ fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec
     }
 }
 
-/// Whether `path` (folder names below the drive) lies outside other people's profiles.
-fn own_place(path: &[String], profile: Option<&str>) -> bool {
+/// Whether `path` (folder names below `drive`, `C:`) lies outside every profile but `profile`
+/// (`C:\Users\artur`), the person's own.
+fn own_place(drive: &str, path: &[String], profile: Option<&str>) -> bool {
     match path {
-        [users, name, ..] if users.eq_ignore_ascii_case("Users") => {
-            profile.is_some_and(|own| own.to_lowercase() == name.to_lowercase())
-        }
+        [users, name, ..] if users.eq_ignore_ascii_case("Users") => profile.is_some_and(|own| {
+            let below = below_drive(own);
+            drive_of(own).eq_ignore_ascii_case(drive)
+                && below.len() == 2
+                && below[0].eq_ignore_ascii_case("Users")
+                && below[1].to_lowercase() == name.to_lowercase()
+        }),
         _ => true,
     }
 }
@@ -340,7 +346,7 @@ pub struct Outcome {
 pub struct Checks<'a> {
     /// Whether a drive root (`C:\`) is a fixed disk of its own (not a subst of a folder).
     pub on_fixed_drive: &'a dyn Fn(&str) -> bool,
-    /// The person's own folder in `Users`, as for [`plan`].
+    /// The person's own folder, `C:\Users\artur`, as for [`plan`].
     pub profile: Option<&'a str>,
 }
 
@@ -410,7 +416,7 @@ fn still_fine(
     if !lettered || !plain || !(checks.on_fixed_drive)(drive) || is_protected(&candidate.path) {
         return false;
     }
-    if !own_place(&below, checks.profile) {
+    if !own_place(&candidate.path[..2], &below, checks.profile) {
         return false;
     }
     let class = classify(&below, candidate.is_folder);
@@ -421,19 +427,21 @@ fn still_fine(
     for depth in 1..below.len() {
         let folder = full_path(&candidate.path[..2], &below[..depth]);
         match std::fs::symlink_metadata(place(&folder)) {
-            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+            Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
             _ => return false,
         }
     }
-    // `symlink_metadata` does not follow links; on Windows `is_symlink` is true for junctions too.
+    // `symlink_metadata` does not follow links.
     let real = place(&candidate.path);
     let Ok(meta) = std::fs::symlink_metadata(&real) else {
         return false;
     };
-    if meta.file_type().is_symlink() || meta.is_dir() != candidate.is_folder {
+    if is_link(&meta) || meta.is_dir() != candidate.is_folder {
         return false;
     }
-    let mut newest = changed(&meta);
+    let Some(mut newest) = changed(&meta) else {
+        return false;
+    };
     if candidate.is_folder {
         match deep_check(&real) {
             Some(inside) => newest = newest.max(inside),
@@ -443,18 +451,34 @@ fn still_fine(
     old_enough(candidate.group, Some(newest), now)
 }
 
-/// The later of a thing's change and creation, seconds since 1970 (0 when Windows says neither).
-fn changed(meta: &std::fs::Metadata) -> u64 {
+/// The later of a thing's change and creation, seconds since 1970; `None` when Windows says
+/// neither, so its age is unknown.
+fn changed(meta: &std::fs::Metadata) -> Option<u64> {
     let seconds = |time: std::io::Result<std::time::SystemTime>| {
         time.ok()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_secs())
+            .map(|d| d.as_secs())
     };
     seconds(meta.modified()).max(seconds(meta.created()))
 }
 
+/// Whether `meta` is of a link or any other reparse point (junction, mount point, cloud
+/// placeholder, app alias): something that may stand for a thing elsewhere.
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_type().is_symlink() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
 /// The newest change or creation inside `folder`, or `None` when it holds a link, something
-/// unreadable, or more than [`DEEP_CHECK_LIMIT`] entries.
+/// unreadable or of unknown age, or more than [`DEEP_CHECK_LIMIT`] entries.
 fn deep_check(folder: &Path) -> Option<u64> {
     let mut newest = 0;
     let mut seen = 0usize;
@@ -467,10 +491,10 @@ fn deep_check(folder: &Path) -> Option<u64> {
                 return None;
             }
             let meta = std::fs::symlink_metadata(entry.path()).ok()?;
-            if meta.file_type().is_symlink() {
+            if is_link(&meta) {
                 return None;
             }
-            newest = newest.max(changed(&meta));
+            newest = newest.max(changed(&meta)?);
             if meta.is_dir() {
                 stack.push(entry.path());
             }
@@ -509,6 +533,8 @@ mod bin {
     #[implement(IFileOperationProgressSink)]
     struct Watch {
         recycled: Arc<AtomicBool>,
+        /// Whether Windows has reported any deleted item yet.
+        reported: AtomicBool,
     }
 
     impl IFileOperationProgressSink_Impl for Watch_Impl {
@@ -527,9 +553,15 @@ mod bin {
             result: HRESULT,
             in_bin: Ref<IShellItem>,
         ) -> Result<()> {
-            // The item in the Recycle Bin exists only when it was recycled.
-            self.recycled
-                .store(result.is_ok() && !in_bin.is_null(), Ordering::SeqCst);
+            // The item in the Recycle Bin exists only when it was recycled. Should Windows report
+            // more than one item, every one of them has to have gone there.
+            let this = result.is_ok() && !in_bin.is_null();
+            let first = !self.reported.swap(true, Ordering::SeqCst);
+            if first {
+                self.recycled.store(this, Ordering::SeqCst);
+            } else if !this {
+                self.recycled.store(false, Ordering::SeqCst);
+            }
             Ok(())
         }
 
@@ -636,6 +668,7 @@ mod bin {
         let recycled = Arc::new(AtomicBool::new(false));
         let watch: IFileOperationProgressSink = Watch {
             recycled: Arc::clone(&recycled),
+            reported: AtomicBool::new(false),
         }
         .into();
         // SAFETY: plain COM calls on objects this function owns; the path string outlives them.
@@ -742,7 +775,7 @@ mod tests {
     }
 
     fn mine() -> Vec<Candidate> {
-        plan(&drive(), "C:", &[], Some("artur"), NOW)
+        plan(&drive(), "C:", &[], Some(r"C:\Users\artur"), NOW)
     }
 
     #[test]
@@ -775,12 +808,18 @@ mod tests {
 
     #[test]
     fn other_people_s_profiles_are_never_offered() {
-        let theirs = plan(&drive(), "C:", &[], Some("guest"), NOW);
+        let theirs = plan(&drive(), "C:", &[], Some(r"C:\Users\guest"), NOW);
         assert_eq!(paths(&theirs), [(r"C:\Windows\Temp\cbs.log", Group::Temp)]);
         let nobody = plan(&drive(), "C:", &[], None, NOW);
         assert_eq!(nobody.len(), 1);
         // The same name in another case is the same folder on Windows.
-        assert_eq!(plan(&drive(), "C:", &[], Some("ARTUR"), NOW).len(), 5);
+        assert_eq!(
+            plan(&drive(), "C:", &[], Some(r"c:\Users\ARTUR"), NOW).len(),
+            5
+        );
+        // The same name on another drive is not this person's profile (an old Windows, say).
+        let elsewhere = plan(&drive(), "D:", &[], Some(r"C:\Users\artur"), NOW);
+        assert!(elsewhere.iter().all(|c| !c.path.contains("Users")));
     }
 
     #[test]
@@ -939,7 +978,7 @@ mod tests {
         ) -> Outcome {
             let checks = Checks {
                 on_fixed_drive: fixed,
-                profile: Some("a"),
+                profile: Some(r"C:\Users\a"),
             };
             recycle_at(
                 chosen,
@@ -1050,7 +1089,7 @@ mod tests {
         let candidate = temp_file(0, &old);
         let checks = Checks {
             on_fixed_drive: &|_| true,
-            profile: Some("a"),
+            profile: Some(r"C:\Users\a"),
         };
         let outcome = recycle_at(&[&candidate], fake.now, &checks, &|w| fake.real(w), |_| {
             false

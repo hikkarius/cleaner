@@ -21,6 +21,21 @@ pub fn is_elevated() -> bool {
     }
 }
 
+/// Whether this program runs as the person signed in to Windows. Not so when a standard account
+/// got administrator rights by typing another account's password: the program then runs as that
+/// other account, with its profile and its own Recycle Bin. Unknown counts as no. Always `true`
+/// outside Windows.
+pub fn runs_as_signed_in_person() -> bool {
+    #[cfg(windows)]
+    {
+        win::runs_as_signed_in_person()
+    }
+    #[cfg(not(windows))]
+    {
+        true
+    }
+}
+
 /// Starts this program again with administrator rights; Windows asks the person first. On `Ok` the
 /// new copy is starting and this one should close.
 pub fn relaunch_elevated() -> Result<(), RelaunchError> {
@@ -44,10 +59,15 @@ mod win {
     use windows::Win32::Security::{
         GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };
+    use windows::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSFreeMemory, WTSQuerySessionInformationW,
+        WTSUserName,
+    };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::Win32::System::WindowsProgramming::GetUserNameW;
     use windows::Win32::UI::Shell::{SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    use windows::core::{PCWSTR, w};
+    use windows::core::{PCWSTR, PWSTR, w};
 
     pub(super) fn is_elevated() -> bool {
         let mut token = HANDLE::default();
@@ -70,6 +90,48 @@ mod win {
         // SAFETY: `token` was opened above and is closed once. A failed close changes nothing here.
         let _ = unsafe { CloseHandle(token) };
         asked.is_ok() && elevation.TokenIsElevated != 0
+    }
+
+    pub(super) fn runs_as_signed_in_person() -> bool {
+        match (own_name(), session_name()) {
+            (Some(own), Some(signed_in)) => {
+                !own.is_empty() && own.to_lowercase() == signed_in.to_lowercase()
+            }
+            _ => false,
+        }
+    }
+
+    /// The account this process runs as.
+    fn own_name() -> Option<String> {
+        let mut buffer = [0u16; 257];
+        let mut length = buffer.len() as u32;
+        // SAFETY: the buffer is ours and the call is given its length in characters.
+        unsafe { GetUserNameW(Some(PWSTR(buffer.as_mut_ptr())), &mut length) }.ok()?;
+        // The length counts the closing NUL.
+        let used = (length as usize).saturating_sub(1).min(buffer.len());
+        Some(String::from_utf16_lossy(&buffer[..used]))
+    }
+
+    /// The account signed in to the Windows session this process belongs to.
+    fn session_name() -> Option<String> {
+        let mut text = PWSTR::null();
+        let mut bytes = 0u32;
+        // SAFETY: out pointers are ours; the buffer Windows gives back is freed below, once.
+        unsafe {
+            WTSQuerySessionInformationW(
+                Some(WTS_CURRENT_SERVER_HANDLE),
+                WTS_CURRENT_SESSION,
+                WTSUserName,
+                &mut text,
+                &mut bytes,
+            )
+        }
+        .ok()?;
+        // SAFETY: on success `text` is a NUL-terminated string from Windows.
+        let name = unsafe { text.to_string() }.ok();
+        // SAFETY: `text` came from WTSQuerySessionInformationW and is freed once.
+        unsafe { WTSFreeMemory(text.as_ptr().cast()) };
+        name
     }
 
     pub(super) fn relaunch_elevated() -> Result<(), RelaunchError> {

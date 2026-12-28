@@ -117,4 +117,10 @@ describe("talking to the core", () => {
     await expect(loadCleanup()).resolves.toBeNull();
     await expect(recycleItems(1, [1])).resolves.toBeNull();
   });
+
+  it("says why there is nothing to offer", async () => {
+    invoke.mockRejectedValueOnce("rescan").mockRejectedValueOnce("other_user");
+    await expect(loadCleanup()).resolves.toBe("rescan");
+    await expect(loadCleanup()).resolves.toBe("other_user");
+  });
 });

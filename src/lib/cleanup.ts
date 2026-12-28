@@ -33,12 +33,18 @@ export type Outcome = {
 /** The offer of the "can be cleaned" screen, as the Rust core's `clean::CleanupOffer`. */
 export type CleanupOffer = { generation: number; groups: CleanupGroup[] };
 
-/** What the last scan found that can be cleaned; null if there is no scan or it failed. */
-export async function loadCleanup(): Promise<CleanupOffer | null> {
+/**
+ * Why there is no offer: the drive was already cleaned since the scan (`rescan`), or the program
+ * runs as another account than the one signed in (`other_user`).
+ */
+export type NoOffer = "rescan" | "other_user";
+
+/** What the last scan found that can be cleaned; why not, if the core says; null if it failed. */
+export async function loadCleanup(): Promise<CleanupOffer | NoOffer | null> {
   try {
     return await invoke<CleanupOffer>("cleanup_plan");
-  } catch {
-    return null;
+  } catch (error) {
+    return error === "rescan" || error === "other_user" ? error : null;
   }
 }
 

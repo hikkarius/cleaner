@@ -5,7 +5,9 @@ use cleaner_core::classify::{below_drive, drive_of};
 use cleaner_core::clean::{Candidate, Checks, CleanupOffer, Outcome, plan, recycle, summarize};
 use cleaner_core::drives::Drive;
 use cleaner_core::drives::is_fixed;
-use cleaner_core::elevation::{RelaunchError, is_elevated, relaunch_elevated};
+use cleaner_core::elevation::{
+    RelaunchError, is_elevated, relaunch_elevated, runs_as_signed_in_person,
+};
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::opened::History;
 use cleaner_core::scan::{
@@ -32,9 +34,21 @@ struct Scans {
     last: Mutex<Option<Arc<LastScan>>>,
     /// What the "can be cleaned" screen offered last, with the generation it was made in; only
     /// these can be sent to the Recycle Bin, and only while no newer scan has started.
-    plan: Mutex<Option<(u64, Arc<Vec<Candidate>>)>>,
+    plan: Mutex<Option<KeptPlan>>,
     /// Goes up with every scan, so a plan from an older tree is never cleaned.
     generation: AtomicU64,
+    /// Numbers each plan, so a choice is applied only to the very plan it was made on.
+    plans: AtomicU64,
+    /// The scan generation whose tree has been cleaned: its sizes are out of date, so it gets no
+    /// new plan until the next scan.
+    cleaned: AtomicU64,
+}
+
+/// The plan the screen shows: its own number, the scan generation it came from, and its items.
+struct KeptPlan {
+    token: u64,
+    generation: u64,
+    found: Arc<Vec<Candidate>>,
 }
 
 /// A finished scan: its tree, where it lies, and this computer's hints on when things were opened.
@@ -234,21 +248,31 @@ fn now_seconds() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The name of the person's own folder in `Users`, from `USERPROFILE` (`C:\Users\artur`). Only
-/// that profile is ever cleaned; without it, none is.
+/// The person's own folder, `C:\Users\artur`, from `USERPROFILE`. Only that profile is ever
+/// cleaned; without it, none is.
 fn own_profile() -> Option<String> {
     let profile = std::env::var("USERPROFILE").ok()?;
-    match below_drive(&profile).as_slice() {
-        [users, name] if users.eq_ignore_ascii_case("Users") => Some(name.clone()),
-        _ => None,
-    }
+    let below = below_drive(&profile);
+    let plain = !drive_of(&profile).is_empty()
+        && below.len() == 2
+        && below[0].eq_ignore_ascii_case("Users");
+    plain.then_some(profile)
 }
 
 /// What the last scan found that can be cleaned, grouped for the screen. Errors: `no_scan`,
-/// `stale` (a new scan started meanwhile), `failed`.
+/// `stale` (a new scan started meanwhile), `rescan` (this tree was already cleaned),
+/// `other_user` (the program runs as another account than the one signed in), `failed`.
 #[tauri::command]
 async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
+    // As another account the profile and the Recycle Bin would be that account's, not the
+    // person's at the screen.
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
     let generation = scans.generation.load(Ordering::SeqCst);
+    if scans.cleaned.load(Ordering::SeqCst) == generation {
+        return Err("rescan".into());
+    }
     let last = last_scan(&scans)?;
     let found = {
         let last = Arc::clone(&last);
@@ -274,11 +298,19 @@ async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
         *kept = None;
         return Err("stale".into());
     }
-    *kept = Some((generation, Arc::new(found)));
-    Ok(CleanupOffer { generation, groups })
+    let token = scans.plans.fetch_add(1, Ordering::SeqCst) + 1;
+    *kept = Some(KeptPlan {
+        token,
+        generation,
+        found: Arc::new(found),
+    });
+    Ok(CleanupOffer {
+        generation: token,
+        groups,
+    })
 }
 
-/// Sends the chosen items of the plan made in `generation` to the Recycle Bin, one at a time, each
+/// Sends the chosen items of the plan numbered `generation` to the Recycle Bin, one at a time, each
 /// checked again first. Ids that are not in the plan are ignored and each id counts once. The plan
 /// is used up: the next clean-up needs a new one. Errors: `no_plan` (none, or an older one),
 /// `failed`.
@@ -288,10 +320,17 @@ async fn recycle_items(
     generation: u64,
     ids: Vec<usize>,
 ) -> Result<Outcome, String> {
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
     let found = {
         let mut kept = scans.plan.lock().map_err(|_| "failed".to_owned())?;
         match kept.take() {
-            Some((made, found)) if made == generation => found,
+            Some(plan) if plan.token == generation => {
+                // Whatever comes of it, that tree's sizes are out of date now.
+                scans.cleaned.store(plan.generation, Ordering::SeqCst);
+                plan.found
+            }
             other => {
                 *kept = other;
                 return Err("no_plan".into());
