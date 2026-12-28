@@ -3,15 +3,14 @@
   import { loadEntries, type Listing } from "$lib/scan";
   import { squarify } from "$lib/treemap";
   import Breadcrumbs from "./Breadcrumbs.svelte";
+  import { KINDS, SAFETY_LABELS, type Kind } from "$lib/classes";
 
   let { root, path = $bindable() }: { root: string; path: string[] } = $props();
 
-  /** Folder colours, told apart by lightness as well as hue; files share one quieter colour. */
-  const FOLDER_COLOURS = ["#1f4e52", "#3b3363", "#22406b", "#5a4320", "#4a2f45", "#2f4a2a"];
-  const FILE_COLOUR = "#2a2f3a";
+  /** Tiles are coloured by what they are; the many small entries share one quiet colour. */
   const REST_COLOUR = "#20242c";
 
-  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; colour: string };
+  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; colour: string; about: string };
 
   let listing = $state<Listing | null>(null);
   let missing = $state(false);
@@ -29,7 +28,7 @@
 
   let tiles = $derived.by(() => {
     if (!listing) return [];
-    const pieces: { value: number; item: Piece }[] = listing.entries.map((e, i) => ({
+    const pieces: { value: number; item: Piece }[] = listing.entries.map((e) => ({
       value: e.bytes,
       item: {
         key: `entry:${e.name}`,
@@ -37,21 +36,29 @@
         bytes: e.bytes,
         folder: e.is_folder,
         open: e.is_folder && !e.unreadable,
-        colour: e.is_folder ? FOLDER_COLOURS[i % FOLDER_COLOURS.length] : FILE_COLOUR,
+        colour: KINDS[e.class.kind].colour,
+        about: `${e.class.what} ${SAFETY_LABELS[e.class.safety]}.`,
       },
     }));
     if (listing.hidden_bytes > 0) {
       const name = `Ще ${listing.hidden_count.toLocaleString("uk-UA")} дрібних`;
       pieces.push({
         value: listing.hidden_bytes,
-        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST_COLOUR },
+        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST_COLOUR, about: "" },
       });
     }
     return squarify(pieces, { x: 0, y: 0, w: width, h: height }).map((tile) => ({
       ...tile,
-      label: `${tile.item.folder ? "Папка " : ""}${tile.item.name}, ${formatBytes(tile.item.bytes)}`,
+      label: `${tile.item.folder ? "Папка " : ""}${tile.item.name}, ${formatBytes(tile.item.bytes)}. ${tile.item.about}`.trim(),
       roomy: tile.w >= 72 && tile.h >= 52,
     }));
+  });
+
+  /** The kinds on screen now, biggest first, for the legend. */
+  let legend = $derived.by(() => {
+    const totals = new Map<Kind, number>();
+    for (const e of listing?.entries ?? []) totals.set(e.class.kind, (totals.get(e.class.kind) ?? 0) + e.bytes);
+    return [...totals].sort((a, b) => b[1] - a[1]).map(([kind]) => KINDS[kind]);
   });
 
   function open(name: string) {
@@ -100,7 +107,14 @@
       {/if}
     {/each}
   </div>
-  <p class="quiet">Більший прямокутник — більше місця. Клік по папці відкриває її.</p>
+  {#if legend.length > 0}
+    <ul class="legend" aria-label="Кольори карти">
+      {#each legend as kind (kind.label)}
+        <li><span class="swatch" style:background={kind.colour} aria-hidden="true"></span>{kind.label}</li>
+      {/each}
+    </ul>
+  {/if}
+  <p class="quiet">Більший прямокутник — більше місця. Колір каже, що це. Клік по папці відкриває її.</p>
 {/if}
 
 <style>
@@ -162,5 +176,29 @@
     margin: 0;
     color: #9aa3b2;
     font-size: 13px;
+  }
+
+  .legend {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    color: #c8cdd6;
+    font-size: 13px;
+  }
+
+  .legend li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
   }
 </style>

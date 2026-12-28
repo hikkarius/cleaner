@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
   import { formatDate, joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
+  import SafetyMark from "./SafetyMark.svelte";
 
   let { root, onopen }: { root: string; onopen: (folders: string[]) => void } = $props();
 
@@ -23,8 +24,12 @@
           <span class="text">
             <span class="name">{file.name}</span>
             <span class="where">{joinPath(root, file.folders)}{file.modified !== null ? ` · змінено ${formatDate(file.modified)}` : ""}</span>
+            <span class="where">{file.class.what}</span>
           </span>
-          <span class="size">{formatBytes(file.bytes)}</span>
+          <span class="end">
+            <SafetyMark of={file.class} />
+            <span class="size">{formatBytes(file.bytes)}</span>
+          </span>
         </button>
       </li>
     {/each}
@@ -88,8 +93,16 @@
     font-size: 12px;
   }
 
+  .end {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
   .size {
     font-weight: 600;
-    flex-shrink: 0;
+    min-width: 72px;
+    text-align: right;
   }
 </style>
