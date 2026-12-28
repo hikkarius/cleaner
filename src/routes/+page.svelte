@@ -22,12 +22,18 @@
     progress = null;
     summary = null;
     message = "";
-    const stop = await onScanProgress((p) => (progress = p));
-    const outcome = await startScan(root);
-    stop();
-    if (outcome.ok) summary = outcome.summary;
-    else message = failureMessage(outcome.failure);
-    scanning = false;
+    let stop: (() => void) | undefined;
+    try {
+      stop = await onScanProgress((p) => (progress = p));
+      const outcome = await startScan(root);
+      if (outcome.ok) summary = outcome.summary;
+      else message = failureMessage(outcome.failure);
+    } catch {
+      message = failureMessage("failed");
+    } finally {
+      stop?.();
+      scanning = false;
+    }
   }
 
   onMount(async () => {

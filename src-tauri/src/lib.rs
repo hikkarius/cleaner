@@ -20,6 +20,26 @@ struct Scans {
     current: Mutex<Option<Arc<ScanProgress>>>,
 }
 
+/// Marks the scan as running until dropped, so every way out of `start_scan` frees the slot.
+struct RunningScan<'a>(&'a Scans);
+
+impl Drop for RunningScan<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut current) = self.0.current.lock() {
+            *current = None;
+        }
+    }
+}
+
+/// Stops the progress thread when dropped.
+struct StopFlag(Arc<AtomicBool>);
+
+impl Drop for StopFlag {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 #[tauri::command]
 fn app_info() -> AppInfo {
     cleaner_core::app_info()
@@ -49,9 +69,11 @@ async fn start_scan(
         }
         *current = Some(Arc::clone(&progress));
     }
+    let _running = RunningScan(&scans);
 
     let done = Arc::new(AtomicBool::new(false));
-    let ticker = {
+    let _stop_ticker = StopFlag(Arc::clone(&done));
+    {
         let (app, progress, done) = (app.clone(), Arc::clone(&progress), Arc::clone(&done));
         std::thread::spawn(move || {
             while !done.load(Ordering::Relaxed) {
@@ -59,20 +81,14 @@ async fn start_scan(
                 let _ = app.emit("scan-progress", progress.snapshot());
                 std::thread::sleep(PROGRESS_EVERY);
             }
-        })
-    };
+        });
+    }
 
     let started = Instant::now();
     let result = {
         let (root, progress) = (root.clone(), Arc::clone(&progress));
         tauri::async_runtime::spawn_blocking(move || scan(Path::new(&root), &progress)).await
     };
-    done.store(true, Ordering::Relaxed);
-    let _ = ticker.join();
-    if let Ok(mut current) = scans.current.lock() {
-        *current = None;
-    }
-
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
         Ok(Ok(tree)) => Ok(ScanSummary::new(
