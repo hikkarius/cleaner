@@ -3,8 +3,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type ScanProgress = { files: number; folders: number; bytes: number; skipped: number };
 
-type ScanItem = { name: string; bytes: number; is_folder: boolean };
-
 export type ScanSummary = {
   root: string;
   bytes: number;
@@ -12,8 +10,20 @@ export type ScanSummary = {
   folder_count: number;
   skipped: number;
   elapsed_ms: number;
-  largest: ScanItem[];
 };
+
+type Entry = {
+  name: string;
+  bytes: number;
+  is_folder: boolean;
+  file_count: number;
+  modified: number | null;
+  unreadable: boolean;
+};
+
+export type Listing = { bytes: number; entries: Entry[]; hidden_count: number; hidden_bytes: number };
+
+export type FileHit = { folders: string[]; name: string; bytes: number; modified: number | null };
 
 /** What the Rust core reports when a scan does not finish. */
 export type ScanFailure = "busy" | "not_a_folder" | "cancelled" | "failed";
@@ -46,6 +56,38 @@ export async function cancelScan(): Promise<void> {
 /** Calls `onProgress` with the counters while a scan runs. Returns the function that stops listening. */
 export function onScanProgress(onProgress: (progress: ScanProgress) => void): Promise<UnlistenFn> {
   return listen<ScanProgress>("scan-progress", (event) => onProgress(event.payload));
+}
+
+/** One folder of the last scan; `path` is folder names from the scanned root down. Null if it is gone. */
+export async function loadEntries(path: string[]): Promise<Listing | null> {
+  try {
+    return await invoke<Listing>("folder_entries", { path });
+  } catch {
+    return null;
+  }
+}
+
+/** The biggest files anywhere in the last scan; empty if there is none. */
+export async function loadBiggestFiles(): Promise<FileHit[]> {
+  try {
+    return await invoke<FileHit[]>("biggest_files");
+  } catch {
+    return [];
+  }
+}
+
+/** "C:\Users\Artur" from the drive root and folder names. */
+export function joinPath(root: string, folders: string[]): string {
+  const base = root.endsWith("\\") ? root : `${root}\\`;
+  return base + folders.join("\\");
+}
+
+/** "12 бер. 2025 р." from seconds since 1970; empty when unknown. */
+export function formatDate(seconds: number | null): string {
+  if (seconds === null) return "";
+  return new Intl.DateTimeFormat("uk-UA", { day: "numeric", month: "short", year: "numeric" }).format(
+    new Date(seconds * 1000),
+  );
 }
 
 export function failureMessage(failure: ScanFailure): string {

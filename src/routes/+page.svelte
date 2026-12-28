@@ -61,7 +61,9 @@
       {/each}
     </section>
     {#if scanRoot}
-      <ScanPanel root={scanRoot} {progress} {summary} {message} oncancel={cancelScan} />
+      {#key summary}
+        <ScanPanel root={scanRoot} {progress} {summary} {message} oncancel={cancelScan} />
+      {/key}
     {:else}
       <p class="note">Натисни «Сканувати», щоб побачити, що займає диск. Програма нічого не змінює і не видаляє.</p>
     {/if}

@@ -5,7 +5,8 @@ const listen = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
-const { startScan, cancelScan, onScanProgress, failureMessage, formatDuration } = await import("./scan");
+const { startScan, cancelScan, onScanProgress, failureMessage, formatDuration, loadEntries, loadBiggestFiles, joinPath, formatDate } =
+  await import("./scan");
 
 afterEach(() => {
   invoke.mockReset();
@@ -19,7 +20,6 @@ const summary = {
   folder_count: 3,
   skipped: 0,
   elapsed_ms: 1400,
-  largest: [{ name: "docs", bytes: 12, is_folder: true }],
 };
 
 describe("startScan", () => {
@@ -68,5 +68,38 @@ describe("words for the window", () => {
   it("formats how long the scan took", () => {
     expect(formatDuration(1400)).toBe("1,4 с");
     expect(formatDuration(125_000)).toBe("2 хв 05 с");
+  });
+});
+
+describe("browsing the last scan", () => {
+  it("asks for one folder by its path", async () => {
+    const listing = { bytes: 22, entries: [], hidden_count: 0, hidden_bytes: 0 };
+    invoke.mockResolvedValue(listing);
+    await expect(loadEntries(["docs", "deep"])).resolves.toEqual(listing);
+    expect(invoke).toHaveBeenCalledWith("folder_entries", { path: ["docs", "deep"] });
+  });
+
+  it("returns null when the folder is gone", async () => {
+    invoke.mockRejectedValue("not_found");
+    await expect(loadEntries(["nope"])).resolves.toBeNull();
+  });
+
+  it("asks for the biggest files, empty on failure", async () => {
+    invoke.mockResolvedValue([{ folders: [], name: "a.bin", bytes: 10, modified: null }]);
+    await expect(loadBiggestFiles()).resolves.toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith("biggest_files");
+    invoke.mockRejectedValue("no_scan");
+    await expect(loadBiggestFiles()).resolves.toEqual([]);
+  });
+
+  it("joins a Windows path", () => {
+    expect(joinPath("C:\\", ["Users", "Artur"])).toBe("C:\\Users\\Artur");
+    expect(joinPath("C:\\", [])).toBe("C:\\");
+    expect(joinPath("D:\\Video", ["2024"])).toBe("D:\\Video\\2024");
+  });
+
+  it("formats a change date in Ukrainian, empty when unknown", () => {
+    expect(formatDate(null)).toBe("");
+    expect(formatDate(Date.UTC(2025, 2, 12, 12) / 1000)).toMatch(/12 бер.* 2025/);
   });
 });

@@ -1,0 +1,95 @@
+<script lang="ts">
+  import { formatBytes } from "$lib/format";
+  import { formatDate, joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
+
+  let { root, onopen }: { root: string; onopen: (folders: string[]) => void } = $props();
+
+  let files = $state<FileHit[] | null>(null);
+
+  $effect(() => {
+    loadBiggestFiles().then((result) => (files = result));
+  });
+</script>
+
+{#if files === null}
+  <p class="quiet">Шукаю найбільші файли…</p>
+{:else if files.length === 0}
+  <p class="quiet">Файлів не знайдено.</p>
+{:else}
+  <ol class="rows">
+    {#each files as file, i (i)}
+      <li>
+        <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
+          <span class="text">
+            <span class="name">{file.name}</span>
+            <span class="where">{joinPath(root, file.folders)}{file.modified ? ` · змінено ${formatDate(file.modified)}` : ""}</span>
+          </span>
+          <span class="size">{formatBytes(file.bytes)}</span>
+        </button>
+      </li>
+    {/each}
+  </ol>
+{/if}
+
+<style>
+  .quiet {
+    margin: 0;
+    color: #9aa3b2;
+    font-size: 13px;
+  }
+
+  .rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .row {
+    width: 100%;
+    min-height: 52px;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 6px 12px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #e8eaf0;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .row:hover {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  .text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .name,
+  .where {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .where {
+    color: #9aa3b2;
+    font-size: 12px;
+  }
+
+  .size {
+    font-weight: 600;
+    flex-shrink: 0;
+  }
+</style>
