@@ -50,7 +50,8 @@ pub struct Class {
 }
 
 /// A rule for a place on the drive. `pattern` is folder names from the drive's top, `*` for any
-/// one name (a user's own folder), compared without regard to case as Windows does.
+/// one name (a user's own folder) and `Name*` for any name starting so, compared without regard to
+/// case as Windows does.
 struct PlaceRule {
     pattern: &'static [&'static str],
     /// Only the place itself, not what lies inside it.
@@ -59,6 +60,11 @@ struct PlaceRule {
     kind: Option<Kind>,
     safety: Safety,
     what: &'static str,
+    /// The place is dealt with as a whole, so nothing inside it is judged on its own (a Keep place
+    /// always is): the Recycle Bin, a previous Windows.
+    whole: bool,
+    /// Keep this sentence even when the file's extension says what it is (OneDrive's warning).
+    own_words: bool,
 }
 
 const fn place(
@@ -73,6 +79,8 @@ const fn place(
         kind: Some(kind),
         safety,
         what,
+        whole: false,
+        own_words: false,
     }
 }
 
@@ -88,6 +96,8 @@ const fn only(
         kind: Some(kind),
         safety,
         what,
+        whole: false,
+        own_words: false,
     }
 }
 
@@ -98,11 +108,26 @@ const fn personal(pattern: &'static [&'static str], what: &'static str) -> Place
         kind: None,
         safety: Safety::Review,
         what,
+        whole: false,
+        own_words: false,
+    }
+}
+
+/// A place that is handled only as a whole, through Windows or the Recycle Bin.
+const fn whole(
+    pattern: &'static [&'static str],
+    kind: Kind,
+    safety: Safety,
+    what: &'static str,
+) -> PlaceRule {
+    PlaceRule {
+        whole: true,
+        ..place(pattern, kind, safety, what)
     }
 }
 
 const BROWSER_CACHE: &str = "Кеш браузера: збережені сторінки, щоб відкривати їх швидше. Можна прибрати, браузер завантажить знову.";
-const STEAM: &str = "Гра зі Steam. Видаляй її через сам Steam.";
+const STEAM: &str = "Ігри зі Steam. Видаляй їх через сам Steam.";
 const PROGRAMS: &str = "Встановлені програми. Видаляй їх через Параметри → Програми, а не вручну.";
 const YOUR_FILES: &str = "Твої файли: що з них потрібне, вирішуєш ти.";
 
@@ -133,25 +158,31 @@ const PLACES: &[PlaceRule] = &[
         Safety::Safe,
         "Тимчасові файли Windows. Можна прибрати.",
     ),
-    place(
+    only(
+        &["Windows", "Temp"],
+        Kind::Temp,
+        Safety::Review,
+        "Папка тимчасових файлів Windows. Саму папку лишити, прибирати можна її вміст.",
+    ),
+    whole(
         &["Windows", "SoftwareDistribution", "Download"],
         Kind::Temp,
         Safety::Review,
         "Завантажені оновлення Windows. Прибирає їх сама Windows.",
     ),
-    place(
+    whole(
         &["Windows.old"],
         Kind::System,
         Safety::Review,
         "Попередня Windows після оновлення. Прибирається в Параметрах → Система → Сховище.",
     ),
-    place(
+    whole(
         &["$Windows.~BT"],
         Kind::Temp,
         Safety::Review,
         "Залишки оновлення Windows. Прибирає їх сама Windows.",
     ),
-    place(
+    whole(
         &["$Windows.~WS"],
         Kind::Temp,
         Safety::Review,
@@ -183,12 +214,18 @@ const PLACES: &[PlaceRule] = &[
         STEAM,
     ),
     place(
+        &["Program Files", "Steam", "steamapps"],
+        Kind::Games,
+        Safety::Review,
+        STEAM,
+    ),
+    place(
         &["ProgramData"],
         Kind::Programs,
         Safety::Keep,
         "Дані програм для всіх користувачів комп'ютера.",
     ),
-    place(
+    whole(
         &["$Recycle.Bin"],
         Kind::Temp,
         Safety::Review,
@@ -218,11 +255,53 @@ const PLACES: &[PlaceRule] = &[
         Safety::Keep,
         "Службовий файл підкачки Windows. Не чіпати.",
     ),
+    place(
+        &["Boot"],
+        Kind::System,
+        Safety::Keep,
+        "Файли запуску Windows. Не чіпати.",
+    ),
+    place(
+        &["EFI"],
+        Kind::System,
+        Safety::Keep,
+        "Файли запуску комп'ютера. Не чіпати.",
+    ),
+    only(
+        &["bootmgr"],
+        Kind::System,
+        Safety::Keep,
+        "Завантажувач Windows. Не чіпати.",
+    ),
+    only(
+        &["BOOTNXT"],
+        Kind::System,
+        Safety::Keep,
+        "Службовий файл запуску Windows. Не чіпати.",
+    ),
+    place(
+        &["Config.Msi"],
+        Kind::System,
+        Safety::Keep,
+        "Службова папка встановлення програм. Не чіпати.",
+    ),
+    whole(
+        &["$WinREAgent"],
+        Kind::Temp,
+        Safety::Review,
+        "Залишки оновлення засобів відновлення. Прибирає їх сама Windows.",
+    ),
+    whole(
+        &["$SysReset"],
+        Kind::Temp,
+        Safety::Review,
+        "Залишки скидання Windows. Прибирає їх сама Windows.",
+    ),
     only(
         &["hiberfil.sys"],
         Kind::System,
         Safety::Keep,
-        "Файл сну (гібернації). Вимикається в налаштуваннях живлення, вручну не видаляти.",
+        "Файл сну (гібернації). Зникає, лише коли сон вимкнено в самій Windows. Вручну не видаляти.",
     ),
     // Users' folders.
     only(
@@ -247,7 +326,13 @@ const PLACES: &[PlaceRule] = &[
         &["Users", "*", "AppData", "Local", "Temp"],
         Kind::Temp,
         Safety::Safe,
-        "Тимчасові файли програм. Можна прибрати, зайняті Windows сама пропустить.",
+        "Тимчасові файли програм. Можна прибрати, а відкриті зараз просто не видаляться.",
+    ),
+    only(
+        &["Users", "*", "AppData", "Local", "Temp"],
+        Kind::Temp,
+        Safety::Review,
+        "Папка тимчасових файлів програм. Саму папку лишити, прибирати можна її вміст.",
     ),
     place(
         &["Users", "*", "AppData", "Local", "CrashDumps"],
@@ -336,10 +421,13 @@ const PLACES: &[PlaceRule] = &[
     personal(&["Users", "*", "Pictures"], YOUR_FILES),
     personal(&["Users", "*", "Videos"], YOUR_FILES),
     personal(&["Users", "*", "Music"], YOUR_FILES),
-    personal(
-        &["Users", "*", "OneDrive"],
-        "Твої файли в OneDrive. Видалене тут зникне і в хмарі.",
-    ),
+    PlaceRule {
+        own_words: true,
+        ..personal(
+            &["Users", "*", "OneDrive*"],
+            "Твої файли в OneDrive. Видалене тут зникне і в хмарі.",
+        )
+    },
 ];
 
 /// A rule for a folder with this name, wherever it lies.
@@ -456,6 +544,18 @@ const EXTENSIONS: &[(&[&str], Class)] = &[
     ),
 ];
 
+/// `NTUSER.DAT` and its logs: the user's part of the Windows registry.
+fn is_hive(name: &str) -> bool {
+    name.get(..6)
+        .is_some_and(|head| head.eq_ignore_ascii_case("ntuser"))
+}
+
+const HIVE: Class = Class {
+    kind: Kind::System,
+    safety: Safety::Keep,
+    what: "Твої налаштування Windows (частина реєстру). Не чіпати.",
+};
+
 const INSTALLER: Class = Class {
     kind: Kind::Installers,
     safety: Safety::Review,
@@ -481,9 +581,13 @@ pub fn classify(path: &[String], is_folder: bool) -> Class {
         extension_class(name)
     };
 
-    // A system place always wins: `node_modules` inside `Program Files` belongs to a program.
-    let keep_place = place.filter(|rule| rule.safety == Safety::Keep);
-    if let Some(rule) = keep_place {
+    // The user's own registry, loose at the top of a profile.
+    if !is_folder && path.len() == 3 && path[0].eq_ignore_ascii_case("Users") && is_hive(name) {
+        return HIVE;
+    }
+    // A system place, or one handled as a whole, always wins: `node_modules` inside `Program Files`
+    // belongs to a program, and whatever lies in the Recycle Bin goes with the Bin.
+    if let Some(rule) = place.filter(|rule| rule.whole || rule.safety == Safety::Keep) {
         return Class {
             kind: rule.kind.unwrap_or(Kind::Other),
             safety: rule.safety,
@@ -514,6 +618,11 @@ pub fn classify(path: &[String], is_folder: bool) -> Class {
                 },
                 |class| Class {
                     safety: rule.safety,
+                    what: if rule.own_words {
+                        rule.what
+                    } else {
+                        class.what
+                    },
                     ..class
                 },
             ),
@@ -542,7 +651,8 @@ fn best_place(path: &[String]) -> Option<&'static PlaceRule> {
     PLACES
         .iter()
         .filter(|rule| fits(rule, path))
-        .max_by_key(|rule| rule.pattern.len())
+        // The longest pattern wins; at the same length a rule for the place itself wins.
+        .max_by_key(|rule| (rule.pattern.len(), rule.exact))
 }
 
 fn fits(rule: &PlaceRule, path: &[String]) -> bool {
@@ -556,7 +666,12 @@ fn fits(rule: &PlaceRule, path: &[String]) -> bool {
             .pattern
             .iter()
             .zip(path)
-            .all(|(want, have)| *want == "*" || want.eq_ignore_ascii_case(have))
+            .all(|(want, have)| match want.strip_suffix('*') {
+                Some(start) => have
+                    .get(..start.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(start)),
+                None => want.eq_ignore_ascii_case(have),
+            })
 }
 
 /// The deepest folder on the path (or the thing itself) that a name rule knows, with its depth.
@@ -604,7 +719,7 @@ mod tests {
 
     #[test]
     fn temporary_files_and_caches_can_go() {
-        assert_eq!(folder("Windows\\Temp").safety, Safety::Safe);
+        assert_eq!(file("Windows\\Temp\\x.tmp").safety, Safety::Safe);
         let temp = file("Users\\artur\\AppData\\Local\\Temp\\setup.log");
         assert_eq!((temp.kind, temp.safety), (Kind::Temp, Safety::Safe));
         let chrome =
@@ -688,6 +803,57 @@ mod tests {
     }
 
     #[test]
+    fn temp_folders_stay_while_their_contents_can_go() {
+        assert_eq!(folder("Windows\\Temp").safety, Safety::Review);
+        assert_eq!(file("Windows\\Temp\\x.tmp").safety, Safety::Safe);
+        assert_eq!(
+            folder("Users\\a\\AppData\\Local\\Temp").safety,
+            Safety::Review
+        );
+        assert_eq!(
+            folder("Users\\a\\AppData\\Local\\Temp\\sub").safety,
+            Safety::Safe
+        );
+    }
+
+    #[test]
+    fn what_goes_as_a_whole_is_not_judged_inside() {
+        let binned = folder("$Recycle.Bin\\S-1-5-21\\$R1AB2C3\\__pycache__");
+        assert_eq!((binned.kind, binned.safety), (Kind::Temp, Safety::Review));
+        let old = file("Windows.old\\Users\\a\\AppData\\Local\\Temp\\x.log");
+        assert_eq!(old.safety, Safety::Review);
+        assert_eq!(folder("$SysReset").safety, Safety::Review);
+    }
+
+    #[test]
+    fn the_top_of_the_drive_and_the_registry_are_kept() {
+        assert_eq!(file("bootmgr").safety, Safety::Keep);
+        assert_eq!(folder("Boot").safety, Safety::Keep);
+        assert_eq!(folder("Config.Msi").safety, Safety::Keep);
+        assert_eq!(file("Users\\artur\\NTUSER.DAT"), HIVE);
+        assert_eq!(file("Users\\artur\\ntuser.dat.LOG1"), HIVE);
+        // Only at the top of the profile.
+        assert_eq!(
+            file("Users\\artur\\Documents\\ntuser-notes.txt").kind,
+            Kind::Documents
+        );
+    }
+
+    #[test]
+    fn onedrive_keeps_its_warning_for_every_file() {
+        let photo = file("Users\\a\\OneDrive\\Photos\\a.jpg");
+        assert_eq!((photo.kind, photo.safety), (Kind::Pictures, Safety::Review));
+        assert!(photo.what.contains("хмарі"));
+        let work = file("Users\\a\\OneDrive - Contoso\\report.docx");
+        assert!(work.what.contains("хмарі"));
+        // Steam installed under the 64-bit Program Files too.
+        assert_eq!(
+            folder("Program Files\\Steam\\steamapps\\common\\X").kind,
+            Kind::Games
+        );
+    }
+
+    #[test]
     fn unknown_is_said_plainly() {
         assert_eq!(folder("Data"), UNKNOWN);
         assert_eq!(file("Data\\readme"), UNKNOWN);
@@ -701,7 +867,7 @@ mod tests {
             .map(|r| r.what)
             .chain(NAMES.iter().map(|r| r.class.what))
             .chain(EXTENSIONS.iter().map(|(_, c)| c.what))
-            .chain([INSTALLER.what, UNKNOWN.what]);
+            .chain([INSTALLER.what, UNKNOWN.what, HIVE.what]);
         for what in all {
             assert!(what.ends_with('.'), "{what}");
         }

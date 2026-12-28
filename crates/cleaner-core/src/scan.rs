@@ -262,37 +262,66 @@ pub struct Listing {
 /// The folders and files directly inside `folder`, biggest first (ties by name), at most `limit`.
 /// `at` is the folder's own path from the drive's top (folder names), for telling what each entry is.
 pub fn list_entries(folder: &FolderNode, at: &[String], limit: usize) -> Listing {
-    let class_of = |name: &str, is_folder: bool| {
-        let mut path = at.to_vec();
-        path.push(name.to_owned());
-        classify(&path, is_folder)
-    };
-    let folders = folder.folders.iter().map(|f| Entry {
-        class: class_of(&f.name, true),
-        name: f.name.clone(),
-        bytes: f.bytes,
-        is_folder: true,
-        file_count: f.file_count,
-        modified: None,
-        unreadable: f.unreadable,
+    enum Item<'a> {
+        Folder(&'a FolderNode),
+        File(&'a FileNode),
+    }
+    fn size<'a>(item: &Item<'a>) -> (u64, &'a str) {
+        match item {
+            Item::Folder(f) => (f.bytes, f.name.as_str()),
+            Item::File(f) => (f.bytes, f.name.as_str()),
+        }
+    }
+    let mut items: Vec<Item> = folder
+        .folders
+        .iter()
+        .map(Item::Folder)
+        .chain(folder.files.iter().map(Item::File))
+        .collect();
+    items.sort_by(|a, b| {
+        let ((a_bytes, a_name), (b_bytes, b_name)) = (size(a), size(b));
+        b_bytes.cmp(&a_bytes).then_with(|| a_name.cmp(b_name))
     });
-    let files = folder.files.iter().map(|f| Entry {
-        class: class_of(&f.name, false),
-        name: f.name.clone(),
-        bytes: f.bytes,
-        is_folder: false,
-        file_count: 1,
-        modified: f.modified,
-        unreadable: false,
-    });
-    let mut entries: Vec<Entry> = folders.chain(files).collect();
-    entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-    let hidden = entries.split_off(limit.min(entries.len()));
+    let hidden = items.split_off(limit.min(items.len()));
+    // Only the entries that are shown are classified: a folder can hold hundreds of thousands.
+    let mut path = at.to_vec();
+    let entries = items
+        .into_iter()
+        .map(|item| {
+            let (name, is_folder) = match &item {
+                Item::Folder(f) => (&f.name, true),
+                Item::File(f) => (&f.name, false),
+            };
+            path.push(name.clone());
+            let class = classify(&path, is_folder);
+            path.pop();
+            match item {
+                Item::Folder(f) => Entry {
+                    name: f.name.clone(),
+                    bytes: f.bytes,
+                    is_folder: true,
+                    file_count: f.file_count,
+                    modified: None,
+                    unreadable: f.unreadable,
+                    class,
+                },
+                Item::File(f) => Entry {
+                    name: f.name.clone(),
+                    bytes: f.bytes,
+                    is_folder: false,
+                    file_count: 1,
+                    modified: f.modified,
+                    unreadable: false,
+                    class,
+                },
+            }
+        })
+        .collect();
     Listing {
         bytes: folder.bytes,
         entries,
         hidden_count: hidden.len() as u64,
-        hidden_bytes: hidden.iter().map(|e| e.bytes).sum(),
+        hidden_bytes: hidden.iter().map(|item| size(item).0).sum(),
     }
 }
 

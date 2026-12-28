@@ -3,12 +3,10 @@
   import { loadEntries, type Listing } from "$lib/scan";
   import { squarify } from "$lib/treemap";
   import Breadcrumbs from "./Breadcrumbs.svelte";
-  import { KINDS, SAFETY_LABELS, type Kind } from "$lib/classes";
+  import { KINDS, REST, SAFETY_LABELS, type Kind } from "$lib/classes";
 
   let { root, path = $bindable() }: { root: string; path: string[] } = $props();
 
-  /** Tiles are coloured by what they are; the many small entries share one quiet colour. */
-  const REST_COLOUR = "#20242c";
 
   type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; colour: string; about: string };
 
@@ -37,14 +35,14 @@
         folder: e.is_folder,
         open: e.is_folder && !e.unreadable,
         colour: KINDS[e.class.kind].colour,
-        about: `${e.class.what} ${SAFETY_LABELS[e.class.safety]}.`,
+        about: `${e.class.what} Позначка: ${SAFETY_LABELS[e.class.safety]}.`,
       },
     }));
     if (listing.hidden_bytes > 0) {
       const name = `Ще ${listing.hidden_count.toLocaleString("uk-UA")} дрібних`;
       pieces.push({
         value: listing.hidden_bytes,
-        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST_COLOUR, about: "" },
+        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST.colour, about: "" },
       });
     }
     return squarify(pieces, { x: 0, y: 0, w: width, h: height }).map((tile) => ({
@@ -58,7 +56,8 @@
   let legend = $derived.by(() => {
     const totals = new Map<Kind, number>();
     for (const e of listing?.entries ?? []) totals.set(e.class.kind, (totals.get(e.class.kind) ?? 0) + e.bytes);
-    return [...totals].sort((a, b) => b[1] - a[1]).map(([kind]) => KINDS[kind]);
+    const kinds = [...totals].sort((a, b) => b[1] - a[1]).map(([kind]) => KINDS[kind]);
+    return (listing?.hidden_bytes ?? 0) > 0 ? [...kinds, REST] : kinds;
   });
 
   function open(name: string) {

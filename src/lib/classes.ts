@@ -29,17 +29,20 @@ export const SAFETY_LABELS: Record<Safety, string> = {
 
 /** The map's colour and the legend's word for each kind: quiet tones that keep white text readable. */
 export const KINDS: Record<Kind, { colour: string; label: string }> = {
-  system: { colour: "#5b2d33", label: "Windows" },
-  programs: { colour: "#2e3566", label: "Програми" },
-  games: { colour: "#4b2f66", label: "Ігри" },
-  video: { colour: "#6b2c4a", label: "Відео" },
-  music: { colour: "#5e2a5c", label: "Музика" },
-  pictures: { colour: "#5c4a1f", label: "Фото" },
-  documents: { colour: "#23456b", label: "Документи" },
-  archives: { colour: "#3d5220", label: "Архіви й образи" },
-  installers: { colour: "#5c3a1f", label: "Інсталятори" },
-  cache: { colour: "#1f4e52", label: "Кеші" },
-  temp: { colour: "#1d4a5c", label: "Тимчасове" },
-  personal: { colour: "#2f3a4a", label: "Твої файли" },
-  other: { colour: "#2a2f3a", label: "Інше" },
+  system: { colour: "#7f2d2d", label: "Windows" },
+  installers: { colour: "#8a4b1f", label: "Інсталятори" },
+  pictures: { colour: "#7a6a1f", label: "Фото" },
+  archives: { colour: "#4a6b1f", label: "Архіви й образи" },
+  cache: { colour: "#1f6b4f", label: "Кеші" },
+  temp: { colour: "#1f6370", label: "Тимчасове" },
+  documents: { colour: "#1f4f7a", label: "Документи" },
+  programs: { colour: "#34397f", label: "Програми" },
+  games: { colour: "#4f2f8a", label: "Ігри" },
+  video: { colour: "#7a2f7a", label: "Відео" },
+  music: { colour: "#9a3560", label: "Музика" },
+  personal: { colour: "#46505f", label: "Твої файли" },
+  other: { colour: "#33363d", label: "Інше" },
 };
+
+/** The one tile that gathers the many small entries of a folder. */
+export const REST = { colour: "#1c1f25", label: "Дрібні записи разом" };
