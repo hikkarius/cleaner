@@ -85,7 +85,7 @@
         </button>
       {:else}
         <div
-          class="tile"
+          class={["tile", { roomy: tile.roomy }]}
           role="img"
           style:left="{tile.x}px"
           style:top="{tile.y}px"
