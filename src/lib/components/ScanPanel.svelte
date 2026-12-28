@@ -1,6 +1,8 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
   import { formatDuration, type ScanProgress, type ScanSummary } from "$lib/scan";
+  import FolderView from "./FolderView.svelte";
+  import BiggestFiles from "./BiggestFiles.svelte";
 
   let {
     root,
@@ -16,10 +18,16 @@
     oncancel: () => void;
   } = $props();
 
-  let biggest = $derived(summary?.largest[0]?.bytes ?? 0);
+  let view = $state<"folders" | "files">("folders");
+  let path = $state<string[]>([]);
+
+  function openFolder(folders: string[]) {
+    path = folders;
+    view = "folders";
+  }
 </script>
 
-<section class="panel" aria-live="polite" aria-label="Сканування {root}">
+<section class="panel" aria-label="Сканування {root}">
   {#if summary}
     <div class="head">
       <h2>Що займає {root}</h2>
@@ -30,20 +38,20 @@
     </div>
     {#if summary.skipped > 0}
       <p class="quiet">
-        Не вдалося прочитати папок: {summary.skipped}. Це системні папки, для них потрібні права адміністратора.
+        Не вдалося прочитати папок і файлів: {summary.skipped.toLocaleString("uk-UA")}. Здебільшого це системні папки, для них потрібні права адміністратора.
       </p>
     {/if}
-    <ol class="items">
-      {#each summary.largest as item (item.name)}
-        <li>
-          <span class="name">{item.is_folder ? "Папка" : "Файл"} · {item.name}</span>
-          <span class="size">{formatBytes(item.bytes)}</span>
-          <span class="bar" style:width="{biggest > 0 ? (item.bytes / biggest) * 100 : 0}%"></span>
-        </li>
-      {/each}
-    </ol>
+    <div class="tabs" role="group" aria-label="Як показати">
+      <button type="button" aria-pressed={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
+      <button type="button" aria-pressed={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
+    </div>
+    {#if view === "folders"}
+      <FolderView {root} bind:path />
+    {:else}
+      <BiggestFiles {root} onopen={openFolder} />
+    {/if}
   {:else if message}
-    <p>{message}</p>
+    <p role="status">{message}</p>
   {:else}
     <div class="head">
       <h2>Сканую {root}</h2>
@@ -126,46 +134,21 @@
     }
   }
 
-  .items {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  .tabs {
     display: flex;
-    flex-direction: column;
     gap: 6px;
   }
 
-  li {
-    position: relative;
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    overflow: hidden;
+  .tabs button {
+    min-height: 44px;
+    border-radius: 999px;
+    padding: 0 16px;
   }
 
-  .name,
-  .size {
-    position: relative;
-    z-index: 1;
-  }
-
-  .name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .size {
+  .tabs button[aria-pressed="true"] {
+    background: #2dd4bf;
+    border-color: #2dd4bf;
+    color: #0e1014;
     font-weight: 600;
-    flex-shrink: 0;
-  }
-
-  .bar {
-    position: absolute;
-    inset: 0 auto 0 0;
-    background: #1f4e52;
-    border-radius: 8px;
   }
 </style>

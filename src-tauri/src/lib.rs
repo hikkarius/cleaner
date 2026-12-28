@@ -2,22 +2,28 @@
 
 use cleaner_core::AppInfo;
 use cleaner_core::drives::Drive;
-use cleaner_core::scan::{ScanError, ScanProgress, ScanSummary, scan};
+use cleaner_core::scan::{
+    FileHit, FolderNode, Listing, ScanError, ScanProgress, ScanSummary, find_folder, largest_files,
+    list_entries, scan,
+};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
-/// How many of the biggest entries the summary lists.
-const LARGEST_LIMIT: usize = 12;
+/// How many entries of one folder the folder view gets at most.
+const ENTRIES_LIMIT: usize = 300;
+/// How many of the biggest files the list shows.
+const LARGEST_FILES_LIMIT: usize = 100;
 /// How often the window gets the scan's counters.
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 
-/// The scan that is running now, if any: only one at a time.
+/// The scan that is running now, if any (only one at a time), and the tree of the last finished one.
 #[derive(Default)]
 struct Scans {
     current: Mutex<Option<Arc<ScanProgress>>>,
+    last: Mutex<Option<Arc<FolderNode>>>,
 }
 
 /// Marks the scan as running until dropped, so every way out of `start_scan` frees the slot.
@@ -70,6 +76,10 @@ async fn start_scan(
         *current = Some(Arc::clone(&progress));
     }
     let _running = RunningScan(&scans);
+    // Free the previous tree before building a new one: on a full drive it can take hundreds of MB.
+    if let Ok(mut last) = scans.last.lock() {
+        *last = None;
+    }
 
     let done = Arc::new(AtomicBool::new(false));
     let _stop_ticker = StopFlag(Arc::clone(&done));
@@ -91,13 +101,13 @@ async fn start_scan(
     };
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
-        Ok(Ok(tree)) => Ok(ScanSummary::new(
-            root,
-            &tree,
-            &progress,
-            elapsed_ms,
-            LARGEST_LIMIT,
-        )),
+        Ok(Ok(tree)) => {
+            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms);
+            if let Ok(mut last) = scans.last.lock() {
+                *last = Some(Arc::new(tree));
+            }
+            Ok(summary)
+        }
         Ok(Err(ScanError::NotAFolder)) => Err("not_a_folder".into()),
         Ok(Err(ScanError::Cancelled)) => Err("cancelled".into()),
         Err(_) => Err("failed".into()),
@@ -114,6 +124,35 @@ fn cancel_scan(scans: State<'_, Scans>) {
     }
 }
 
+/// The last scan's tree, shared so the lock is held only for a moment.
+fn last_tree(scans: &Scans) -> Result<Arc<FolderNode>, String> {
+    let last = scans.last.lock().map_err(|_| "failed".to_owned())?;
+    last.clone().ok_or_else(|| "no_scan".to_owned())
+}
+
+/// The contents of one folder of the last scan; `path` is folder names from the scanned root down.
+/// Errors: `no_scan` (nothing scanned yet), `not_found` (no such folder), `failed`.
+#[tauri::command]
+async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Listing, String> {
+    let tree = last_tree(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = find_folder(&tree, &path).ok_or("not_found")?;
+        Ok(list_entries(folder, ENTRIES_LIMIT))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
+}
+
+/// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
+/// Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
+    let tree = last_tree(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || largest_files(&tree, LARGEST_FILES_LIMIT))
+        .await
+        .map_err(|_| "failed".to_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -122,7 +161,9 @@ pub fn run() {
             app_info,
             list_drives,
             start_scan,
-            cancel_scan
+            cancel_scan,
+            folder_entries,
+            biggest_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

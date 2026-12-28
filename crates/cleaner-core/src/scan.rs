@@ -26,6 +26,7 @@ pub struct ProgressSnapshot {
     pub files: u64,
     pub folders: u64,
     pub bytes: u64,
+    /// Folders and files that could not be read.
     pub skipped: u64,
 }
 
@@ -118,8 +119,13 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
     };
 
     let mut subfolders = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let Ok(entry) = entry else {
+            progress.skipped.fetch_add(1, Ordering::Relaxed);
+            continue;
+        };
         let Ok(kind) = entry.file_type() else {
+            progress.skipped.fetch_add(1, Ordering::Relaxed);
             continue;
         };
         // Symbolic links and junctions point elsewhere: never follow them.
@@ -138,6 +144,8 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
                 bytes,
                 modified: meta.modified().ok().and_then(seconds_since_epoch),
             });
+        } else {
+            progress.skipped.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -156,36 +164,20 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
     folder
 }
 
-/// One entry directly inside the scanned folder: a folder with all it holds, or a file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Item {
-    pub name: String,
-    pub bytes: u64,
-    pub is_folder: bool,
-}
-
-/// What the window shows when a scan is done.
+/// What the window shows when a scan is done; the folders themselves come through `list_entries`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ScanSummary {
     pub root: String,
     pub bytes: u64,
     pub file_count: u64,
     pub folder_count: u64,
-    /// Folders that could not be read (usually system folders without administrator rights).
+    /// Folders and files that could not be read (usually system folders without administrator rights).
     pub skipped: u64,
     pub elapsed_ms: u64,
-    /// The biggest entries directly inside the scanned folder, biggest first.
-    pub largest: Vec<Item>,
 }
 
 impl ScanSummary {
-    pub fn new(
-        root: String,
-        tree: &FolderNode,
-        progress: &ScanProgress,
-        elapsed_ms: u64,
-        limit: usize,
-    ) -> Self {
+    pub fn new(root: String, tree: &FolderNode, progress: &ScanProgress, elapsed_ms: u64) -> Self {
         Self {
             root,
             bytes: tree.bytes,
@@ -193,27 +185,127 @@ impl ScanSummary {
             folder_count: tree.folder_count,
             skipped: progress.snapshot().skipped,
             elapsed_ms,
-            largest: largest_items(tree, limit),
         }
     }
 }
 
-/// The `limit` biggest folders and files directly inside `folder`, biggest first; ties by name.
-pub fn largest_items(folder: &FolderNode, limit: usize) -> Vec<Item> {
-    let folders = folder.folders.iter().map(|f| Item {
+/// The folder at `path` (folder names from the scanned root down); the root for an empty path.
+pub fn find_folder<'a>(tree: &'a FolderNode, path: &[String]) -> Option<&'a FolderNode> {
+    path.iter().try_fold(tree, |folder, name| {
+        folder.folders.iter().find(|f| &f.name == name)
+    })
+}
+
+/// One folder or file inside a folder, as the folder view shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    pub name: String,
+    pub bytes: u64,
+    pub is_folder: bool,
+    /// Files inside, at any depth; 1 for a file.
+    pub file_count: u64,
+    /// For a file, when it last changed (seconds since 1970, UTC).
+    pub modified: Option<u64>,
+    /// For a folder that could not be read.
+    pub unreadable: bool,
+}
+
+/// A folder's contents, biggest first, cut to a limit; what is cut is summed up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listing {
+    pub bytes: u64,
+    pub entries: Vec<Entry>,
+    pub hidden_count: u64,
+    pub hidden_bytes: u64,
+}
+
+/// The folders and files directly inside `folder`, biggest first (ties by name), at most `limit`.
+pub fn list_entries(folder: &FolderNode, limit: usize) -> Listing {
+    let folders = folder.folders.iter().map(|f| Entry {
         name: f.name.clone(),
         bytes: f.bytes,
         is_folder: true,
+        file_count: f.file_count,
+        modified: None,
+        unreadable: f.unreadable,
     });
-    let files = folder.files.iter().map(|f| Item {
+    let files = folder.files.iter().map(|f| Entry {
         name: f.name.clone(),
         bytes: f.bytes,
         is_folder: false,
+        file_count: 1,
+        modified: f.modified,
+        unreadable: false,
     });
-    let mut items: Vec<Item> = folders.chain(files).collect();
-    items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-    items.truncate(limit);
-    items
+    let mut entries: Vec<Entry> = folders.chain(files).collect();
+    entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+    let hidden = entries.split_off(limit.min(entries.len()));
+    Listing {
+        bytes: folder.bytes,
+        entries,
+        hidden_count: hidden.len() as u64,
+        hidden_bytes: hidden.iter().map(|e| e.bytes).sum(),
+    }
+}
+
+/// One of the biggest files anywhere in the tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileHit {
+    /// Folder names from the scanned root down to the file's folder.
+    pub folders: Vec<String>,
+    pub name: String,
+    pub bytes: u64,
+    pub modified: Option<u64>,
+}
+
+/// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
+/// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
+pub fn largest_files(tree: &FolderNode, limit: usize) -> Vec<FileHit> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    /// Size first, so the heap orders by it; then folders, name and change time.
+    type Candidate = (u64, Vec<String>, String, Option<u64>);
+    // A min-heap of the best `limit` files seen so far, keyed by size.
+    let mut best: BinaryHeap<Reverse<Candidate>> = BinaryHeap::new();
+    let mut stack: Vec<(&FolderNode, Vec<String>)> = vec![(tree, Vec::new())];
+    while let Some((folder, path)) = stack.pop() {
+        for file in &folder.files {
+            let smallest = best.peek().map(|Reverse((bytes, ..))| *bytes);
+            if best.len() < limit || smallest.is_some_and(|b| file.bytes > b) {
+                best.push(Reverse((
+                    file.bytes,
+                    path.clone(),
+                    file.name.clone(),
+                    file.modified,
+                )));
+                if best.len() > limit {
+                    best.pop();
+                }
+            }
+        }
+        for sub in &folder.folders {
+            let mut sub_path = path.clone();
+            sub_path.push(sub.name.clone());
+            stack.push((sub, sub_path));
+        }
+    }
+    let mut hits: Vec<FileHit> = best
+        .into_iter()
+        .map(|Reverse((bytes, folders, name, modified))| FileHit {
+            folders,
+            name,
+            bytes,
+            modified,
+        })
+        .collect();
+    hits.sort_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| a.folders.cmp(&b.folders))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    hits
 }
 
 fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
@@ -278,39 +370,63 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_biggest_entries_first() {
-        let dir = sample();
-        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let items = largest_items(&tree, 2);
-        assert_eq!(
-            items,
-            vec![
-                Item {
-                    name: "docs".into(),
-                    bytes: 12,
-                    is_folder: true
-                },
-                Item {
-                    name: "a.bin".into(),
-                    bytes: 10,
-                    is_folder: false
-                },
-            ]
-        );
-    }
-
-    #[test]
     fn summary_carries_the_totals() {
         let dir = sample();
         let progress = ScanProgress::default();
         let tree = scan(dir.path(), &progress).expect("scans");
-        let summary = ScanSummary::new("X:\\".into(), &tree, &progress, 42, 10);
+        let summary = ScanSummary::new("X:\\".into(), &tree, &progress, 42);
         assert_eq!(
             (summary.bytes, summary.file_count, summary.folder_count),
             (22, 3, 3)
         );
         assert_eq!((summary.skipped, summary.elapsed_ms), (0, 42));
-        assert_eq!(summary.largest.len(), 3);
+    }
+
+    #[test]
+    fn finds_a_folder_by_its_path() {
+        let dir = sample();
+        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        let path = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(find_folder(&tree, &[]).map(|f| f.bytes), Some(22));
+        assert_eq!(
+            find_folder(&tree, &path(&["docs", "deep"])).map(|f| f.bytes),
+            Some(7)
+        );
+        assert!(find_folder(&tree, &path(&["docs", "nope"])).is_none());
+        assert!(find_folder(&tree, &path(&["a.bin"])).is_none());
+    }
+
+    #[test]
+    fn lists_a_folder_biggest_first_and_sums_what_is_cut() {
+        let dir = sample();
+        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        let listing = list_entries(&tree, 2);
+        let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["docs", "a.bin"]);
+        assert!(listing.entries[0].is_folder && !listing.entries[1].is_folder);
+        assert_eq!(listing.entries[0].file_count, 2);
+        assert_eq!(
+            (listing.hidden_count, listing.hidden_bytes, listing.bytes),
+            (1, 0, 22)
+        );
+        assert_eq!(list_entries(&tree, 50).hidden_count, 0);
+    }
+
+    #[test]
+    fn finds_the_biggest_files_anywhere() {
+        let dir = sample();
+        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        let hits = largest_files(&tree, 2);
+        assert_eq!(hits.len(), 2);
+        assert_eq!((hits[0].name.as_str(), hits[0].bytes), ("a.bin", 10));
+        assert!(hits[0].folders.is_empty());
+        assert_eq!((hits[1].name.as_str(), hits[1].bytes), ("c.txt", 7));
+        assert_eq!(
+            hits[1].folders,
+            vec!["docs".to_string(), "deep".to_string()]
+        );
+        assert_eq!(largest_files(&tree, 10).len(), 3);
+        assert!(largest_files(&tree, 0).is_empty());
     }
 
     #[test]
