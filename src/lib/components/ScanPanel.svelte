@@ -3,6 +3,7 @@
   import { formatDuration, type ScanProgress, type ScanSummary } from "$lib/scan";
   import FolderView from "./FolderView.svelte";
   import BiggestFiles from "./BiggestFiles.svelte";
+  import DiskMap from "./DiskMap.svelte";
 
   let {
     root,
@@ -18,7 +19,7 @@
     oncancel: () => void;
   } = $props();
 
-  let view = $state<"folders" | "files">("folders");
+  let view = $state<"map" | "folders" | "files">("map");
   let path = $state<string[]>([]);
 
   function openFolder(folders: string[]) {
@@ -42,10 +43,13 @@
       </p>
     {/if}
     <div class="tabs" role="group" aria-label="Як показати">
+      <button type="button" aria-pressed={view === "map"} onclick={() => (view = "map")}>Карта</button>
       <button type="button" aria-pressed={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
       <button type="button" aria-pressed={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
     </div>
-    {#if view === "folders"}
+    {#if view === "map"}
+      <DiskMap {root} bind:path />
+    {:else if view === "folders"}
       <FolderView {root} bind:path />
     {:else}
       <BiggestFiles {root} onopen={openFolder} />
@@ -136,6 +140,7 @@
 
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
 
