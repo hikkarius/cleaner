@@ -2,9 +2,11 @@
 
 use cleaner_core::AppInfo;
 use cleaner_core::drives::Drive;
+use cleaner_core::elevation::{RelaunchError, is_elevated, relaunch_elevated};
+use cleaner_core::fast_scan::scan_best;
 use cleaner_core::scan::{
     FileHit, FolderNode, Listing, ScanError, ScanProgress, ScanSummary, find_folder, largest_files,
-    list_entries, scan,
+    list_entries,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +62,7 @@ async fn list_drives() -> Vec<Drive> {
 }
 
 /// Scans `root` (a drive such as `C:\` or a folder) and sends `scan-progress` events while it runs.
+/// With administrator rights a whole NTFS drive is read through its table of files, which is faster.
 /// Errors are short codes the window turns into words: `busy`, `not_a_folder`, `cancelled`, `failed`.
 #[tauri::command]
 async fn start_scan(
@@ -97,12 +100,12 @@ async fn start_scan(
     let started = Instant::now();
     let result = {
         let (root, progress) = (root.clone(), Arc::clone(&progress));
-        tauri::async_runtime::spawn_blocking(move || scan(Path::new(&root), &progress)).await
+        tauri::async_runtime::spawn_blocking(move || scan_best(Path::new(&root), &progress)).await
     };
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
-        Ok(Ok(tree)) => {
-            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms);
+        Ok(Ok((tree, method))) => {
+            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method);
             if let Ok(mut last) = scans.last.lock() {
                 *last = Some(Arc::new(tree));
             }
@@ -111,6 +114,29 @@ async fn start_scan(
         Ok(Err(ScanError::NotAFolder)) => Err("not_a_folder".into()),
         Ok(Err(ScanError::Cancelled)) => Err("cancelled".into()),
         Err(_) => Err("failed".into()),
+    }
+}
+
+/// Whether the program runs with administrator rights, so a whole NTFS drive is scanned the fast way.
+#[tauri::command]
+fn fast_mode() -> bool {
+    is_elevated()
+}
+
+/// Starts the program again with administrator rights and closes this copy. Windows asks the person
+/// first, and waiting for the answer must not freeze the window. Errors: `declined`, `failed`.
+#[tauri::command]
+async fn restart_as_admin(app: AppHandle) -> Result<(), String> {
+    let asked = tauri::async_runtime::spawn_blocking(relaunch_elevated)
+        .await
+        .map_err(|_| "failed".to_owned())?;
+    match asked {
+        Ok(()) => {
+            app.exit(0);
+            Ok(())
+        }
+        Err(RelaunchError::Declined) => Err("declined".into()),
+        Err(RelaunchError::Failed) => Err("failed".into()),
     }
 }
 
@@ -162,6 +188,8 @@ pub fn run() {
             list_drives,
             start_scan,
             cancel_scan,
+            fast_mode,
+            restart_as_admin,
             folder_entries,
             biggest_files
         ])
