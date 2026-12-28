@@ -10,6 +10,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// The tests share the Recycle Bin, so they take turns: one test counts its items.
+static BIN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn take_turn() -> std::sync::MutexGuard<'static, ()> {
+    BIN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn on_ci() -> bool {
     let on = std::env::var_os("CLEANER_REQUIRE_ELEVATED").is_some();
     if !on {
@@ -49,6 +57,7 @@ fn a_file_goes_to_the_recycle_bin_and_not_away_for_good() {
     if !on_ci() {
         return;
     }
+    let _turn = take_turn();
     let dir = tempfile::tempdir().expect("temp dir");
     let file = plain(dir.path()).join("cleaner-test.log");
     fs::write(&file, vec![7u8; 4096]).expect("write");
@@ -73,6 +82,7 @@ fn a_file_in_use_stays() {
     if !on_ci() {
         return;
     }
+    let _turn = take_turn();
     let dir = tempfile::tempdir().expect("temp dir");
     let file = plain(dir.path()).join("locked.log");
     fs::write(&file, b"in use").expect("write");
@@ -99,6 +109,7 @@ fn a_subst_drive_has_no_recycle_bin_so_nothing_there_goes() {
     if !on_ci() {
         return;
     }
+    let _turn = take_turn();
     let dir = tempfile::tempdir().expect("temp dir");
     let real = plain(dir.path());
     fs::write(real.join("keep.log"), b"keep").expect("write");
@@ -127,6 +138,7 @@ fn a_folder_with_a_junction_inside_is_left_and_the_target_too() {
     if !on_ci() {
         return;
     }
+    let _turn = take_turn();
     // The runner's temp folder is in its own profile: `C:\Users\<name>\AppData\Local\Temp`.
     let temp = plain(&std::env::temp_dir());
     let profile = plain(Path::new(&std::env::var("USERPROFILE").expect("profile")));
