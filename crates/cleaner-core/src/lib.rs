@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 pub mod drives;
+pub mod scan;
 
 /// What the window shows about the program itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
