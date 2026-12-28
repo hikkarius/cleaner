@@ -23,11 +23,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_comes_from_the_build() {
-        assert_eq!(app_info().version, env!("CARGO_PKG_VERSION"));
-    }
-
-    #[test]
     fn name_is_ukrainian() {
         assert_eq!(app_info().name, "Чистильник");
     }
@@ -36,6 +31,6 @@ mod tests {
     fn serializes_for_the_window() {
         let json = serde_json::to_value(app_info()).expect("serializes");
         assert_eq!(json["name"], "Чистильник");
-        assert!(json["version"].is_string());
+        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
     }
 }

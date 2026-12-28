@@ -20,12 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Tag must match the version in package.json
-        shell: bash
-        run: |
-          v=$(node -p "require('./package.json').version")
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "Tag $GITHUB_REF_NAME, package.json $v"; exit 1; fi
-
       - name: Release notes from CHANGELOG.md
         id: notes
         shell: bash
@@ -39,6 +33,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Tag must match the version in package.json
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "Tag $GITHUB_REF_NAME, package.json $v"; exit 1; fi
       - run: npm ci
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
