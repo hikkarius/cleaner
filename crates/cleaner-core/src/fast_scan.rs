@@ -69,6 +69,7 @@ struct Record {
     is_folder: bool,
     bytes: u64,
     modified: Option<u64>,
+    accessed: Option<u64>,
 }
 
 /// Builds the folder tree under the folder numbered `root` from the table's records. Records that do
@@ -120,6 +121,7 @@ fn build_folder(
                 name: record.name,
                 bytes: record.bytes,
                 modified: record.modified,
+                accessed: record.accessed,
             });
         }
     }
@@ -171,9 +173,13 @@ mod mft {
                         .find(|stream| stream.name.is_none())
                         .map_or(0, |stream| stream.size)
                 };
-                let modified = file
-                    .standard_information()
+                let times = file.standard_information();
+                let modified = times
+                    .as_ref()
                     .and_then(|info| u64::try_from(info.modified().unix_timestamp()).ok());
+                let accessed = times
+                    .as_ref()
+                    .and_then(|info| u64::try_from(info.accessed().unix_timestamp()).ok());
                 if is_folder {
                     progress.add_folder();
                 } else {
@@ -186,6 +192,7 @@ mod mft {
                     is_folder,
                     bytes,
                     modified,
+                    accessed,
                 });
             }
         }
@@ -225,6 +232,7 @@ mod tests {
             is_folder,
             bytes,
             modified: Some(1_700_000_000 + id),
+            accessed: None,
         }
     }
 

@@ -7,6 +7,7 @@ pub mod classify;
 pub mod drives;
 pub mod elevation;
 pub mod fast_scan;
+pub mod opened;
 pub mod scan;
 
 /// What the window shows about the program itself.
