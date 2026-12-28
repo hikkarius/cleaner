@@ -27,7 +27,7 @@
   }
 </script>
 
-<section class="panel" aria-live="polite" aria-label="Сканування {root}">
+<section class="panel" aria-label="Сканування {root}">
   {#if summary}
     <div class="head">
       <h2>Що займає {root}</h2>
@@ -41,9 +41,9 @@
         Не вдалося прочитати папок і файлів: {summary.skipped.toLocaleString("uk-UA")}. Здебільшого це системні папки, для них потрібні права адміністратора.
       </p>
     {/if}
-    <div class="tabs" role="tablist" aria-label="Як показати">
-      <button type="button" role="tab" aria-selected={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
-      <button type="button" role="tab" aria-selected={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
+    <div class="tabs" role="group" aria-label="Як показати">
+      <button type="button" aria-pressed={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
+      <button type="button" aria-pressed={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
     </div>
     {#if view === "folders"}
       <FolderView {root} bind:path />
@@ -51,7 +51,7 @@
       <BiggestFiles {root} onopen={openFolder} />
     {/if}
   {:else if message}
-    <p>{message}</p>
+    <p role="status">{message}</p>
   {:else}
     <div class="head">
       <h2>Сканую {root}</h2>
@@ -140,12 +140,12 @@
   }
 
   .tabs button {
-    min-height: 40px;
+    min-height: 44px;
     border-radius: 999px;
     padding: 0 16px;
   }
 
-  .tabs button[aria-selected="true"] {
+  .tabs button[aria-pressed="true"] {
     background: #2dd4bf;
     border-color: #2dd4bf;
     color: #0e1014;

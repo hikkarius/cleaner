@@ -23,7 +23,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 #[derive(Default)]
 struct Scans {
     current: Mutex<Option<Arc<ScanProgress>>>,
-    last: Mutex<Option<FolderNode>>,
+    last: Mutex<Option<Arc<FolderNode>>>,
 }
 
 /// Marks the scan as running until dropped, so every way out of `start_scan` frees the slot.
@@ -104,7 +104,7 @@ async fn start_scan(
         Ok(Ok(tree)) => {
             let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms);
             if let Ok(mut last) = scans.last.lock() {
-                *last = Some(tree);
+                *last = Some(Arc::new(tree));
             }
             Ok(summary)
         }
@@ -124,22 +124,33 @@ fn cancel_scan(scans: State<'_, Scans>) {
     }
 }
 
+/// The last scan's tree, shared so the lock is held only for a moment.
+fn last_tree(scans: &Scans) -> Result<Arc<FolderNode>, String> {
+    let last = scans.last.lock().map_err(|_| "failed".to_owned())?;
+    last.clone().ok_or_else(|| "no_scan".to_owned())
+}
+
 /// The contents of one folder of the last scan; `path` is folder names from the scanned root down.
 /// Errors: `no_scan` (nothing scanned yet), `not_found` (no such folder), `failed`.
 #[tauri::command]
-fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Listing, String> {
-    let last = scans.last.lock().map_err(|_| "failed".to_owned())?;
-    let tree = last.as_ref().ok_or("no_scan")?;
-    let folder = find_folder(tree, &path).ok_or("not_found")?;
-    Ok(list_entries(folder, ENTRIES_LIMIT))
+async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Listing, String> {
+    let tree = last_tree(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let folder = find_folder(&tree, &path).ok_or("not_found")?;
+        Ok(list_entries(folder, ENTRIES_LIMIT))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
 }
 
-/// The biggest files anywhere in the last scan. Errors: `no_scan`, `failed`.
+/// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
+/// Errors: `no_scan`, `failed`.
 #[tauri::command]
-fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
-    let last = scans.last.lock().map_err(|_| "failed".to_owned())?;
-    let tree = last.as_ref().ok_or("no_scan")?;
-    Ok(largest_files(tree, LARGEST_FILES_LIMIT))
+async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
+    let tree = last_tree(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || largest_files(&tree, LARGEST_FILES_LIMIT))
+        .await
+        .map_err(|_| "failed".to_owned())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

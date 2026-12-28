@@ -258,7 +258,8 @@ pub struct FileHit {
     pub modified: Option<u64>,
 }
 
-/// The `limit` biggest files anywhere under `tree`, biggest first (ties by path).
+/// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
+/// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
 pub fn largest_files(tree: &FolderNode, limit: usize) -> Vec<FileHit> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;

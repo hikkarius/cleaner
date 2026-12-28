@@ -83,7 +83,7 @@
   }
 
   .crumbs button {
-    min-height: 36px;
+    min-height: 44px;
     padding: 0 10px;
     border: 0;
     border-radius: 8px;
