@@ -3,6 +3,7 @@
   import { formatDuration, type ScanProgress, type ScanSummary } from "$lib/scan";
   import FolderView from "./FolderView.svelte";
   import BiggestFiles from "./BiggestFiles.svelte";
+  import CleanupPanel from "./CleanupPanel.svelte";
   import DiskMap from "./DiskMap.svelte";
 
   let {
@@ -12,6 +13,7 @@
     message,
     fast,
     oncancel,
+    onrescan,
   }: {
     root: string;
     progress: ScanProgress | null;
@@ -20,9 +22,11 @@
     /** Whether the program has administrator rights, so a whole drive is read from its table. */
     fast: boolean;
     oncancel: () => void;
+    /** Scans the same drive again, after a clean-up. */
+    onrescan: () => void;
   } = $props();
 
-  let view = $state<"map" | "folders" | "files">("map");
+  let view = $state<"map" | "folders" | "files" | "clean">("map");
   let path = $state<string[]>([]);
 
   function openFolder(folders: string[]) {
@@ -49,13 +53,16 @@
       <button type="button" aria-pressed={view === "map"} onclick={() => (view = "map")}>Карта</button>
       <button type="button" aria-pressed={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
       <button type="button" aria-pressed={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
+      <button type="button" aria-pressed={view === "clean"} onclick={() => (view = "clean")}>Можна прибрати</button>
     </div>
     {#if view === "map"}
       <DiskMap {root} bind:path />
     {:else if view === "folders"}
       <FolderView {root} bind:path />
-    {:else}
+    {:else if view === "files"}
       <BiggestFiles {root} onopen={openFolder} />
+    {:else}
+      <CleanupPanel {onrescan} />
     {/if}
   {:else if message}
     <p role="status">{message}</p>

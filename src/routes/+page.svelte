@@ -69,7 +69,15 @@
     </section>
     {#if scanRoot}
       {#key summary}
-        <ScanPanel root={scanRoot} {progress} {summary} {message} fast={fast === true} oncancel={cancelScan} />
+        <ScanPanel
+          root={scanRoot}
+          {progress}
+          {summary}
+          {message}
+          fast={fast === true}
+          oncancel={cancelScan}
+          onrescan={() => scanRoot && scan(scanRoot)}
+        />
       {/key}
     {:else}
       <p class="note">Натисни «Сканувати», щоб побачити, що займає диск. Програма нічого не змінює і не видаляє.</p>

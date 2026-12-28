@@ -76,6 +76,20 @@ pub fn list_drives() -> Vec<Drive> {
     drives
 }
 
+/// Whether the drive at `root` (`C:\\`) is a fixed disk inside the computer, the only kind with a
+/// Recycle Bin Windows always keeps. `false` outside Windows.
+pub fn is_fixed(root: &str) -> bool {
+    #[cfg(windows)]
+    {
+        win32::kind(root) == Some(DriveKind::Fixed)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+        false
+    }
+}
+
 /// Splits the buffer of `GetLogicalDriveStringsW`: roots separated by NUL, ending with an empty one.
 #[cfg(any(windows, test))]
 fn split_drive_strings(buffer: &[u16]) -> Vec<String> {
@@ -104,6 +118,13 @@ mod win32 {
 
     pub fn list() -> Vec<Drive> {
         roots().iter().filter_map(|root| describe(root)).collect()
+    }
+
+    /// Windows' kind of the drive at `root` (`C:\\`).
+    pub fn kind(root: &str) -> Option<DriveKind> {
+        let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call.
+        DriveKind::from_win32(unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) })
     }
 
     fn roots() -> Vec<String> {

@@ -2,7 +2,9 @@
 
 use cleaner_core::AppInfo;
 use cleaner_core::classify::{below_drive, drive_of};
+use cleaner_core::clean::{Candidate, GroupView, Outcome, plan, recycle, summarize};
 use cleaner_core::drives::Drive;
+use cleaner_core::drives::is_fixed;
 use cleaner_core::elevation::{RelaunchError, is_elevated, relaunch_elevated};
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::opened::History;
@@ -28,6 +30,8 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 struct Scans {
     current: Mutex<Option<Arc<ScanProgress>>>,
     last: Mutex<Option<Arc<LastScan>>>,
+    /// What the "can be cleaned" screen offered last; only these can be sent to the Recycle Bin.
+    plan: Mutex<Option<Arc<Vec<Candidate>>>>,
 }
 
 /// A finished scan: its tree, where it lies, and this computer's hints on when things were opened.
@@ -103,6 +107,10 @@ async fn start_scan(
     // Free the previous tree before building a new one: on a full drive it can take hundreds of MB.
     if let Ok(mut last) = scans.last.lock() {
         *last = None;
+    }
+    // A plan from the old tree must not be cleaned after a new scan.
+    if let Ok(mut plan) = scans.plan.lock() {
+        *plan = None;
     }
 
     let done = Arc::new(AtomicBool::new(false));
@@ -213,6 +221,58 @@ async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> 
     .map_err(|_| "failed".to_owned())
 }
 
+/// How many of each group's biggest items the screen lists.
+const CLEANUP_SHOWN: usize = 200;
+
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// What the last scan found that can be cleaned, grouped for the screen. Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn cleanup_plan(scans: State<'_, Scans>) -> Result<Vec<GroupView>, String> {
+    let last = last_scan(&scans)?;
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        plan(&last.tree, &last.drive, &last.base, now_seconds())
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?;
+    let groups = summarize(&found, CLEANUP_SHOWN);
+    let mut kept = scans.plan.lock().map_err(|_| "failed".to_owned())?;
+    *kept = Some(Arc::new(found));
+    Ok(groups)
+}
+
+/// Sends the chosen items of the last plan to the Recycle Bin, each checked again first. Ids that
+/// are not in the plan are ignored. The plan is used up: the next clean-up needs a new one.
+/// Errors: `no_plan`, `failed`.
+#[tauri::command]
+async fn recycle_items(scans: State<'_, Scans>, ids: Vec<usize>) -> Result<Outcome, String> {
+    let found = scans
+        .plan
+        .lock()
+        .map_err(|_| "failed".to_owned())?
+        .take()
+        .ok_or_else(|| "no_plan".to_owned())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen: Vec<&Candidate> = ids.iter().filter_map(|&id| found.get(id)).collect();
+        recycle(&chosen, now_seconds(), is_fixed, send_to_recycle_bin)
+    })
+    .await
+    .map_err(|_| "failed".to_owned())
+}
+
+#[cfg(windows)]
+fn send_to_recycle_bin(paths: &[std::path::PathBuf]) {
+    cleaner_core::clean::to_recycle_bin(paths);
+}
+
+/// Outside Windows there is no Recycle Bin, so nothing is ever deleted.
+#[cfg(not(windows))]
+fn send_to_recycle_bin(_paths: &[std::path::PathBuf]) {}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -225,6 +285,8 @@ pub fn run() {
             fast_mode,
             restart_as_admin,
             folder_entries,
+            cleanup_plan,
+            recycle_items,
             biggest_files
         ])
         .run(tauri::generate_context!())
