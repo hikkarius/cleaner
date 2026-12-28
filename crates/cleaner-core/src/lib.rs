@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 
+pub mod drives;
+
 /// What the window shows about the program itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AppInfo {
