@@ -4,7 +4,7 @@
 //!
 //! Every file here is made by the test in its own temp folder.
 
-use cleaner_core::clean::{Candidate, Checks, Group, recycle, to_recycle_bin};
+use cleaner_core::clean::{Candidate, Checks, Group, Why, recycle, to_recycle_bin};
 use cleaner_core::drives::is_fixed;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -64,8 +64,9 @@ fn a_file_goes_to_the_recycle_bin_and_not_away_for_good() {
     let root = root_of(&file);
 
     let before = items_in_bin(&root);
-    assert!(
+    assert_eq!(
         to_recycle_bin(&file),
+        Ok(()),
         "Windows says it is in the Recycle Bin"
     );
     assert!(!file.exists(), "the file left its folder");
@@ -92,7 +93,7 @@ fn a_file_in_use_stays() {
         .share_mode(0)
         .open(&file)
         .expect("open");
-    assert!(!to_recycle_bin(&file));
+    assert_eq!(to_recycle_bin(&file), Err(Why::Busy));
     assert!(file.exists());
 }
 
@@ -129,7 +130,11 @@ fn a_subst_drive_has_no_recycle_bin_so_nothing_there_goes() {
     let _ = Command::new("subst").arg(&drive).arg("/D").status();
 
     assert!(!fixed, "a subst letter is not taken for a fixed disk");
-    assert!(!recycled, "Windows could not put it in a Recycle Bin");
+    assert_eq!(
+        recycled,
+        Err(Why::NoRoom),
+        "Windows could not put it in a Recycle Bin"
+    );
     assert!(real.join("keep.log").exists(), "so the file is still there");
 }
 
@@ -185,13 +190,15 @@ fn a_folder_with_a_junction_inside_is_left_and_the_target_too() {
         .expect("clock")
         .as_secs()
         + 30 * 24 * 60 * 60;
-    let outcome = recycle(&chosen, now, &checks, to_recycle_bin);
+    let outcome = recycle(&chosen, now, &checks, to_recycle_bin, |_| true);
 
     let holder_left = holder.exists();
     let _ = fs::remove_dir(&junction);
     let _ = fs::remove_dir_all(&holder);
 
-    assert_eq!((outcome.recycled, outcome.skipped), (1, 1), "{outcome:?}");
+    assert_eq!(outcome.recycled, 1, "{outcome:?}");
+    assert_eq!(outcome.left.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.left[0].why, Why::Link);
     assert!(
         !plain_folder.exists(),
         "the plain folder went to the Recycle Bin"

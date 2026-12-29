@@ -302,6 +302,7 @@ name = "cleaner-app"
 version = "0.4.0"
 dependencies = [
  "cleaner-core",
+ "serde",
  "tauri",
  "tauri-build",
 ]

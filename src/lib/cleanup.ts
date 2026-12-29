@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type CleanupItem = {
   id: number;
@@ -23,12 +24,46 @@ export type CleanupGroup = {
   items: CleanupItem[];
 };
 
+/** Why a thing was left where it is, as the Rust core's `clean::Why`. */
+type Why = "changed" | "busy" | "no_room" | "too_many" | "link" | "not_allowed";
+
+type Left = { path: string; group: GroupName; bytes: number; why: Why };
+
 /** What came of a clean-up, as the Rust core's `clean::Outcome`. */
 export type Outcome = {
   recycled: number;
   recycled_bytes: number;
-  skipped: number;
+  left: Left[];
+  /** Things never tried, because the person stopped the clean-up. */
+  not_reached: number;
 };
+
+export type CleanupProgress = { done: number; total: number };
+
+const REASONS: Record<Why, string> = {
+  busy: "Зараз відкриті або Windows не дає їх чіпати",
+  no_room: "Не вміщаються в Кошик: Windows видалила б їх назавжди",
+  changed: "Змінилися або зникли після сканування",
+  too_many: "У папці забагато файлів, щоб перевірити кожен",
+  link: "Містять посилання на іншу папку",
+  not_allowed: "Захищені правилами безпеки",
+};
+
+/** What was left, gathered by reason, the biggest reason and the biggest things first. */
+export function leftByReason(left: Left[]): { reason: string; bytes: number; items: Left[] }[] {
+  return (Object.keys(REASONS) as Why[])
+    .map((why) => {
+      const items = left.filter((l) => l.why === why).sort((a, b) => b.bytes - a.bytes);
+      return { reason: REASONS[why], bytes: items.reduce((sum, i) => sum + i.bytes, 0), items };
+    })
+    .filter((g) => g.items.length > 0)
+    .sort((a, b) => b.bytes - a.bytes);
+}
+
+/** Whether a cache stayed because its program is open: closing the browser would help. */
+export function closeBrowserHelps(left: Left[]): boolean {
+  return left.some((l) => l.group === "caches" && l.why === "busy");
+}
 
 /** The offer of the "can be cleaned" screen, as the Rust core's `clean::CleanupOffer`. */
 export type CleanupOffer = { generation: number; groups: CleanupGroup[] };
@@ -60,6 +95,29 @@ export async function recycleItems(
     return await invoke<Outcome>("recycle_items", { generation, ids });
   } catch {
     return null;
+  }
+}
+
+/** Calls `onProgress` while a clean-up runs; the result stops listening. */
+export function onCleanupProgress(
+  onProgress: (progress: CleanupProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<CleanupProgress>("cleanup-progress", (event) =>
+    onProgress(event.payload),
+  );
+}
+
+/** Stops the running clean-up after the item it is on. */
+export async function cancelCleanup(): Promise<void> {
+  await invoke("cancel_cleanup");
+}
+
+/** Opens the Recycle Bin in Windows; false if it could not. */
+export async function openRecycleBin(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("open_recycle_bin");
+  } catch {
+    return false;
   }
 }
 

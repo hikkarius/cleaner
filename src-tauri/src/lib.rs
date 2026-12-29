@@ -2,7 +2,9 @@
 
 use cleaner_core::AppInfo;
 use cleaner_core::classify::{below_drive, drive_of};
-use cleaner_core::clean::{Candidate, Checks, CleanupOffer, Outcome, plan, recycle, summarize};
+use cleaner_core::clean::{
+    Candidate, Checks, CleanupOffer, Outcome, Why, plan, recycle, summarize,
+};
 use cleaner_core::drives::Drive;
 use cleaner_core::drives::is_fixed;
 use cleaner_core::elevation::{
@@ -18,7 +20,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// How many entries of one folder the folder view gets at most.
 const ENTRIES_LIMIT: usize = 300;
@@ -42,6 +44,8 @@ struct Scans {
     /// The scan generation whose tree has been cleaned: its sizes are out of date, so it gets no
     /// new plan until the next scan.
     cleaned: AtomicU64,
+    /// Set to stop the clean-up that runs now.
+    stop_cleanup: AtomicBool,
 }
 
 /// The plan the screen shows: its own number, the scan generation it came from, and its items.
@@ -310,12 +314,21 @@ async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
     })
 }
 
+/// How far a clean-up has got, for the window.
+#[derive(Clone, serde::Serialize)]
+struct CleanupProgress {
+    done: usize,
+    total: usize,
+}
+
 /// Sends the chosen items of the plan numbered `generation` to the Recycle Bin, one at a time, each
 /// checked again first. Ids that are not in the plan are ignored and each id counts once. The plan
-/// is used up: the next clean-up needs a new one. Errors: `no_plan` (none, or an older one),
+/// is used up: the next clean-up needs a new one. Sends `cleanup-progress` events while it runs, and
+/// `cancel_cleanup` stops it. Errors: `no_plan` (none, or an older one),
 /// `failed`.
 #[tauri::command]
 async fn recycle_items(
+    app: AppHandle,
     scans: State<'_, Scans>,
     generation: u64,
     ids: Vec<usize>,
@@ -329,6 +342,7 @@ async fn recycle_items(
             Some(plan) if plan.token == generation => {
                 // Whatever comes of it, that tree's sizes are out of date now.
                 scans.cleaned.store(plan.generation, Ordering::SeqCst);
+                scans.stop_cleanup.store(false, Ordering::SeqCst);
                 plan.found
             }
             other => {
@@ -337,6 +351,7 @@ async fn recycle_items(
             }
         }
     };
+    let worker = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut ids = ids;
         ids.sort_unstable();
@@ -347,21 +362,57 @@ async fn recycle_items(
             on_fixed_drive: &is_fixed,
             profile: profile.as_deref(),
         };
-        recycle(&chosen, now_seconds(), &checks, send_to_recycle_bin)
+        let total = chosen.len();
+        let mut told: Option<Instant> = None;
+        recycle(
+            &chosen,
+            now_seconds(),
+            &checks,
+            send_to_recycle_bin,
+            |done| {
+                if told.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
+                    told = Some(Instant::now());
+                    // The window may be closing; a lost progress event does no harm.
+                    let _ = worker.emit("cleanup-progress", CleanupProgress { done, total });
+                }
+                !worker.state::<Scans>().stop_cleanup.load(Ordering::SeqCst)
+            },
+        )
     })
     .await
     .map_err(|_| "failed".to_owned())
 }
 
+/// Stops the running clean-up after the item it is on. What is in the Recycle Bin stays there.
+#[tauri::command]
+fn cancel_cleanup(scans: State<'_, Scans>) {
+    scans.stop_cleanup.store(true, Ordering::SeqCst);
+}
+
+/// Opens the Recycle Bin in Windows. The program itself never empties it.
+#[tauri::command]
+async fn open_recycle_bin() -> bool {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(cleaner_core::clean::open_recycle_bin)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 #[cfg(windows)]
-fn send_to_recycle_bin(path: &std::path::Path) -> bool {
+fn send_to_recycle_bin(path: &Path) -> Result<(), Why> {
     cleaner_core::clean::to_recycle_bin(path)
 }
 
 /// Outside Windows there is no Recycle Bin, so nothing is ever deleted.
 #[cfg(not(windows))]
-fn send_to_recycle_bin(_path: &std::path::Path) -> bool {
-    false
+fn send_to_recycle_bin(_path: &Path) -> Result<(), Why> {
+    Err(Why::NoRoom)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -378,6 +429,8 @@ pub fn run() {
             folder_entries,
             cleanup_plan,
             recycle_items,
+            cancel_cleanup,
+            open_recycle_bin,
             biggest_files
         ])
         .run(tauri::generate_context!())

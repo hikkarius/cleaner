@@ -183,6 +183,7 @@ fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec
         for file in &folder.files {
             path.push(file.name.clone());
             if let Some(group) = Group::of(classify(path, false))
+                && !is_protected(&full_path(at.drive, path))
                 && old_enough(group, file.modified, at.now)
                 && file.bytes > 0
             {
@@ -205,7 +206,11 @@ fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec
             // so nothing inside it is offered either.
             Some(group) => {
                 let newest = newest_change(sub);
-                if !sub.unreadable && sub.bytes > 0 && old_enough(group, newest, at.now) {
+                if !sub.unreadable
+                    && sub.bytes > 0
+                    && !is_protected(&full_path(at.drive, path))
+                    && old_enough(group, newest, at.now)
+                {
                     found.push(candidate(at.drive, path, group, true, sub.bytes, newest));
                 }
             }
@@ -281,16 +286,15 @@ fn newest_change(folder: &FolderNode) -> Option<u64> {
     Some(newest)
 }
 
-/// Places that can never be cleaned, whatever any rule says: the top of a drive and the folders of
-/// Windows, programs and users themselves, and the temporary folders themselves (only what is in
-/// them can go). A second wall behind [`classify`].
+/// Places that can never be cleaned, whatever any rule says, with everything inside them. A second
+/// wall behind [`classify`], so one wrong rule there cannot reach Windows, programs or documents:
+/// of `Windows` only what is in its `Temp` passes, of `AppData` only what is in the temporary folder
+/// or in a folder named as a cache, and of a person's own folders only Downloads.
 pub fn is_protected(path: &str) -> bool {
-    const TOP: &[&str] = &[
-        "Windows",
+    const WHOLE: &[&str] = &[
         "Program Files",
         "Program Files (x86)",
         "ProgramData",
-        "Users",
         "System Volume Information",
         "$Recycle.Bin",
         "Recovery",
@@ -300,46 +304,72 @@ pub fn is_protected(path: &str) -> bool {
         "hiberfil.sys",
         "swapfile.sys",
     ];
-    const PROFILE: &[&str] = &[
-        "AppData",
-        "Desktop",
-        "Documents",
-        "Downloads",
-        "Pictures",
-        "Videos",
-        "Music",
-    ];
+    const OWN: &[&str] = &["Desktop", "Documents", "Pictures", "Videos", "Music"];
+    /// Folders in `AppData` that may go, themselves or by parts.
+    const CACHES: &[&str] = &["Cache", "Code Cache", "cache2", "CrashDumps"];
     let below = below_drive(path);
     let is = |index: usize, names: &[&str]| {
         below
             .get(index)
             .is_some_and(|part| names.iter().any(|n| n.eq_ignore_ascii_case(part)))
     };
-    let top = below.is_empty() || (below.len() == 1 && is(0, TOP));
-    let users = is(0, &["Users"]);
-    let profile = users
-        && (below.len() == 2
-            || (below.len() == 3
-                && (is(2, PROFILE) || below[2].to_lowercase().starts_with("onedrive")))
-            || (below.len() == 4
-                && is(2, &["AppData"])
-                && is(3, &["Local", "Roaming", "LocalLow"]))
-            || (below.len() == 5 && is(2, &["AppData"]) && is(3, &["Local"]) && is(4, &["Temp"])));
-    let windows = is(0, &["Windows"]);
-    let system = below.len() >= 2 && windows && is(1, &["WinSxS", "System32", "SysWOW64"]);
-    let windows_temp = below.len() == 2 && windows && is(1, &["Temp"]);
-    top || profile || system || windows_temp
+    if below.is_empty() || is(0, WHOLE) {
+        return true;
+    }
+    if is(0, &["Windows"]) {
+        return !(is(1, &["Temp"]) && below.len() > 2);
+    }
+    if !is(0, &["Users"]) {
+        return false;
+    }
+    if below.len() <= 3 || is(2, OWN) || below[2].to_lowercase().starts_with("onedrive") {
+        return true;
+    }
+    if is(2, &["AppData"]) {
+        let temporary = is(3, &["Local"]) && is(4, &["Temp"]) && below.len() > 5;
+        let cache = (4..below.len()).any(|index| is(index, CACHES));
+        return !(temporary || cache);
+    }
+    false
+}
+
+/// Why a thing was left where it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// It is gone, or changed since the scan.
+    Changed,
+    /// Open in a program now, or Windows does not let it be read or moved.
+    Busy,
+    /// Windows could only delete it for good: too big for the Recycle Bin, or there is none.
+    NoRoom,
+    /// The folder holds too many files to check them all again.
+    TooMany,
+    /// It is, holds or lies behind a link to another place.
+    Link,
+    /// The rules do not allow it.
+    NotAllowed,
+}
+
+/// One thing that was left where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Left {
+    pub path: String,
+    pub group: Group,
+    pub bytes: u64,
+    pub why: Why,
 }
 
 /// What came of a clean-up.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Outcome {
     /// Things now in the Recycle Bin.
     pub recycled: u64,
     pub recycled_bytes: u64,
-    /// Things left where they are: changed since the scan, in use, too big for the Recycle Bin, or
-    /// no longer allowed.
-    pub skipped: u64,
+    /// Things left where they are, and why.
+    pub left: Vec<Left>,
+    /// Things never tried, because the person stopped the clean-up.
+    pub not_reached: u64,
 }
 
 /// How the second check sees the computer.
@@ -351,15 +381,24 @@ pub struct Checks<'a> {
 }
 
 /// Sends the `chosen` candidates to the Recycle Bin one at a time, each checked again first. `send`
-/// puts one path in the Recycle Bin and says whether it is there now (on Windows,
-/// [`to_recycle_bin`], which never deletes for good). `now` is in seconds since 1970.
+/// puts one path in the Recycle Bin (on Windows, [`to_recycle_bin`], which never deletes for good).
+/// `go_on` hears before each one how many are done, and stops the clean-up by saying `false`; what
+/// is already in the Recycle Bin stays there. `now` is in seconds since 1970.
 pub fn recycle(
     chosen: &[&Candidate],
     now: u64,
     checks: &Checks,
-    send: impl FnMut(&Path) -> bool,
+    send: impl FnMut(&Path) -> Result<(), Why>,
+    go_on: impl FnMut(usize) -> bool,
 ) -> Outcome {
-    recycle_at(chosen, now, checks, &|path| PathBuf::from(path), send)
+    recycle_at(
+        chosen,
+        now,
+        checks,
+        &|path| PathBuf::from(path),
+        send,
+        go_on,
+    )
 }
 
 /// [`recycle`], with `place` turning a Windows path into its place on this disk. In the program the
@@ -369,21 +408,33 @@ fn recycle_at(
     now: u64,
     checks: &Checks,
     place: &dyn Fn(&str) -> PathBuf,
-    mut send: impl FnMut(&Path) -> bool,
+    mut send: impl FnMut(&Path) -> Result<(), Why>,
+    mut go_on: impl FnMut(usize) -> bool,
 ) -> Outcome {
     let mut outcome = Outcome::default();
     let mut seen = std::collections::HashSet::new();
-    for candidate in chosen {
+    for (done, candidate) in chosen.iter().enumerate() {
+        if !go_on(done) {
+            outcome.not_reached = (chosen.len() - done) as u64;
+            break;
+        }
         // The same thing asked twice goes once.
         if !seen.insert(candidate.path.to_lowercase()) {
             continue;
         }
-        let real = place(&candidate.path);
-        if still_fine(candidate, now, checks, place) && send(&real) {
-            outcome.recycled += 1;
-            outcome.recycled_bytes += candidate.bytes;
-        } else {
-            outcome.skipped += 1;
+        let sent =
+            still_fine(candidate, now, checks, place).and_then(|()| send(&place(&candidate.path)));
+        match sent {
+            Ok(()) => {
+                outcome.recycled += 1;
+                outcome.recycled_bytes += candidate.bytes;
+            }
+            Err(why) => outcome.left.push(Left {
+                path: candidate.path.clone(),
+                group: candidate.group,
+                bytes: candidate.bytes,
+                why,
+            }),
         }
     }
     outcome
@@ -401,9 +452,9 @@ fn still_fine(
     now: u64,
     checks: &Checks,
     place: &dyn Fn(&str) -> PathBuf,
-) -> bool {
+) -> Result<(), Why> {
     let Some(drive) = candidate.path.get(..3) else {
-        return false;
+        return Err(Why::NotAllowed);
     };
     let lettered = drive.as_bytes()[0].is_ascii_alphabetic() && drive.ends_with(":\\");
     let below = below_drive(&candidate.path);
@@ -414,41 +465,52 @@ fn still_fine(
         .all(|part| part != "." && part != ".." && !part.ends_with('.') && !part.ends_with(' '))
         && !candidate.path.contains('/');
     if !lettered || !plain || !(checks.on_fixed_drive)(drive) || is_protected(&candidate.path) {
-        return false;
+        return Err(Why::NotAllowed);
     }
     if !own_place(&candidate.path[..2], &below, checks.profile) {
-        return false;
+        return Err(Why::NotAllowed);
     }
     let class = classify(&below, candidate.is_folder);
     if Group::of(class) != Some(candidate.group) {
-        return false;
+        return Err(Why::NotAllowed);
     }
     // Every folder on the way: a junction put there after the scan would lead somewhere else.
     for depth in 1..below.len() {
         let folder = full_path(&candidate.path[..2], &below[..depth]);
-        match std::fs::symlink_metadata(place(&folder)) {
-            Ok(meta) if meta.is_dir() && !is_link(&meta) => {}
-            _ => return false,
+        let meta = std::fs::symlink_metadata(place(&folder)).map_err(|e| unread(&e))?;
+        if is_link(&meta) {
+            return Err(Why::Link);
+        }
+        if !meta.is_dir() {
+            return Err(Why::Changed);
         }
     }
     // `symlink_metadata` does not follow links.
     let real = place(&candidate.path);
-    let Ok(meta) = std::fs::symlink_metadata(&real) else {
-        return false;
-    };
-    if is_link(&meta) || meta.is_dir() != candidate.is_folder {
-        return false;
+    let meta = std::fs::symlink_metadata(&real).map_err(|e| unread(&e))?;
+    if is_link(&meta) {
+        return Err(Why::Link);
     }
-    let Some(mut newest) = changed(&meta) else {
-        return false;
-    };
+    if meta.is_dir() != candidate.is_folder {
+        return Err(Why::Changed);
+    }
+    let mut newest = changed(&meta).ok_or(Why::Changed)?;
     if candidate.is_folder {
-        match deep_check(&real) {
-            Some(inside) => newest = newest.max(inside),
-            None => return false,
-        }
+        newest = newest.max(deep_check(&real)?);
     }
-    old_enough(candidate.group, Some(newest), now)
+    if old_enough(candidate.group, Some(newest), now) {
+        Ok(())
+    } else {
+        Err(Why::Changed)
+    }
+}
+
+/// Why something could not be read: it is gone, or Windows does not let it be read now.
+fn unread(error: &std::io::Error) -> Why {
+    match error.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => Why::Changed,
+        _ => Why::Busy,
+    }
 }
 
 /// The later of a thing's change and creation, seconds since 1970; `None` when Windows says
@@ -477,44 +539,52 @@ fn is_link(meta: &std::fs::Metadata) -> bool {
     }
 }
 
-/// The newest change or creation inside `folder`, or `None` when it holds a link, something
+/// The newest change or creation inside `folder`; an error when it holds a link, something
 /// unreadable or of unknown age, or more than [`DEEP_CHECK_LIMIT`] entries.
-fn deep_check(folder: &Path) -> Option<u64> {
+fn deep_check(folder: &Path) -> Result<u64, Why> {
     let mut newest = 0;
     let mut seen = 0usize;
     let mut stack = vec![folder.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).ok()? {
-            let entry = entry.ok()?;
+        for entry in std::fs::read_dir(&dir).map_err(|e| unread(&e))? {
+            let entry = entry.map_err(|e| unread(&e))?;
             seen += 1;
             if seen > DEEP_CHECK_LIMIT {
-                return None;
+                return Err(Why::TooMany);
             }
-            let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+            let meta = std::fs::symlink_metadata(entry.path()).map_err(|e| unread(&e))?;
             if is_link(&meta) {
-                return None;
+                return Err(Why::Link);
             }
-            newest = newest.max(changed(&meta)?);
+            newest = newest.max(changed(&meta).ok_or(Why::Changed)?);
             if meta.is_dir() {
                 stack.push(entry.path());
             }
         }
     }
-    Some(newest)
+    Ok(newest)
 }
 
-/// Puts one file or folder in the Recycle Bin with Windows' own file operation, and says whether it
-/// went there. If Windows could only delete it for good (no Recycle Bin on that drive, too big for
+/// Puts one file or folder in the Recycle Bin with Windows' own file operation; an error means it
+/// did not go there. If Windows could only delete it for good (no Recycle Bin on that drive, too big for
 /// it), the operation is stopped before that and the thing stays where it is; so does anything in
 /// use. Nothing is ever deleted for good.
 #[cfg(windows)]
-pub fn to_recycle_bin(path: &Path) -> bool {
+pub fn to_recycle_bin(path: &Path) -> Result<(), Why> {
     bin::recycle(path)
+}
+
+/// Opens the Recycle Bin in Windows' own window, where the person can put things back or empty it.
+/// `false` when Windows could not.
+#[cfg(windows)]
+pub fn open_recycle_bin() -> bool {
+    bin::open()
 }
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod bin {
+    use super::Why;
     use std::path::Path;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -525,14 +595,17 @@ mod bin {
     use windows::Win32::UI::Shell::{
         FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOFX_RECYCLEONDELETE, FileOperation,
         IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
-        SHCreateItemFromParsingName, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+        SHCreateItemFromParsingName, ShellExecuteW, TSF_DELETE_RECYCLE_IF_POSSIBLE,
     };
-    use windows_core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows_core::{HRESULT, HSTRING, PCWSTR, Ref, Result, implement, w};
 
     /// Watches the one delete: stops it if Windows would not recycle, and notes whether it did.
     #[implement(IFileOperationProgressSink)]
     struct Watch {
         recycled: Arc<AtomicBool>,
+        /// Whether Windows was about to delete for good and was stopped.
+        refused: Arc<AtomicBool>,
         /// Whether Windows has reported any deleted item yet.
         reported: AtomicBool,
     }
@@ -541,6 +614,7 @@ mod bin {
         fn PreDeleteItem(&self, flags: u32, _item: Ref<IShellItem>) -> Result<()> {
             // Without this flag Windows is about to delete for good: refuse.
             if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+                self.refused.store(true, Ordering::SeqCst);
                 return Err(ERROR_CANCELLED.to_hresult().into());
             }
             Ok(())
@@ -653,10 +727,25 @@ mod bin {
         }
     }
 
-    pub(super) fn recycle(path: &Path) -> bool {
+    pub(super) fn open() -> bool {
+        // SAFETY: every string is a constant; Windows says success with a number above 32.
+        let opened = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                w!("shell:RecycleBinFolder"),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        opened.0 as usize > 32
+    }
+
+    pub(super) fn recycle(path: &Path) -> std::result::Result<(), Why> {
         // SAFETY: COM is set up for this thread and taken down again only if this call set it up.
         let started = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let recycled = run(path).unwrap_or(false);
+        let recycled = run(path).unwrap_or(Err(Why::Busy));
         if started.is_ok() {
             // SAFETY: matches the successful CoInitializeEx above.
             unsafe { CoUninitialize() };
@@ -664,10 +753,12 @@ mod bin {
         recycled
     }
 
-    fn run(path: &Path) -> Result<bool> {
+    fn run(path: &Path) -> Result<std::result::Result<(), Why>> {
         let recycled = Arc::new(AtomicBool::new(false));
+        let refused = Arc::new(AtomicBool::new(false));
         let watch: IFileOperationProgressSink = Watch {
             recycled: Arc::clone(&recycled),
+            refused: Arc::clone(&refused),
             reported: AtomicBool::new(false),
         }
         .into();
@@ -683,7 +774,13 @@ mod bin {
             // A refused or failed delete makes this fail too; the answer is the watch's.
             let _ = operation.PerformOperations();
         }
-        Ok(recycled.load(Ordering::SeqCst))
+        Ok(if recycled.load(Ordering::SeqCst) {
+            Ok(())
+        } else if refused.load(Ordering::SeqCst) {
+            Err(Why::NoRoom)
+        } else {
+            Err(Why::Busy)
+        })
     }
 }
 
@@ -905,6 +1002,17 @@ mod tests {
             r"C:\Users\artur\Pictures",
             r"C:\Users\artur\OneDrive - Work",
             r"C:\Windows\Temp",
+            // Everything inside, not only the folders themselves.
+            r"C:\Program Files\App\app.dll",
+            r"C:\Program Files\App\Cache",
+            r"C:\ProgramData\App\x",
+            r"C:\Windows\Fonts\arial.ttf",
+            r"C:\Users\artur\Documents\plan.docx",
+            r"C:\Users\artur\Desktop\code\__pycache__",
+            r"C:\Users\artur\OneDrive\Documents\a\b.txt",
+            r"C:\Users\artur\AppData\Roaming\App\settings.json",
+            r"C:\Users\artur\AppData\Local\Google\Chrome\User Data\Default\History",
+            r"C:\Users\artur\NTUSER.DAT",
             r"C:\Windows\WinSxS\x",
             r"C:\Windows\System32\drivers",
             r"C:\pagefile.sys",
@@ -914,7 +1022,11 @@ mod tests {
         }
         for path in [
             r"C:\Users\artur\AppData\Local\Temp\a.log",
+            r"C:\Users\artur\AppData\Local\CrashDumps",
+            r"C:\Users\artur\AppData\Local\Google\Chrome\User Data\Default\Cache",
+            r"C:\Users\artur\AppData\Local\Mozilla\Firefox\Profiles\x\cache2",
             r"C:\Users\artur\Downloads\setup.exe",
+            r"C:\Users\artur\code\__pycache__",
             r"C:\Windows\Temp\cbs.log",
             r"D:\Games",
         ] {
@@ -988,11 +1100,13 @@ mod tests {
                 |path| {
                     sent.push(path.to_path_buf());
                     if path.is_dir() {
-                        std::fs::remove_dir_all(path).is_ok()
+                        std::fs::remove_dir_all(path)
                     } else {
-                        std::fs::remove_file(path).is_ok()
+                        std::fs::remove_file(path)
                     }
+                    .map_err(|_| Why::Busy)
                 },
+                |_| true,
             )
         }
     }
@@ -1013,6 +1127,10 @@ mod tests {
             is_folder: true,
             ..temp_file(id, windows)
         }
+    }
+
+    fn reasons(outcome: &Outcome) -> Vec<Why> {
+        outcome.left.iter().map(|left| left.why).collect()
     }
 
     const TEMP: &str = r"C:\Users\a\AppData\Local\Temp";
@@ -1043,14 +1161,17 @@ mod tests {
         let mut sent = Vec::new();
         let outcome = fake.clean(&chosen, &mut sent);
         assert_eq!(sent, [fake.real(&old)]);
+        assert_eq!((outcome.recycled, outcome.recycled_bytes), (1, 1));
+        use Why::{Changed, NotAllowed};
         assert_eq!(
-            outcome,
-            Outcome {
-                recycled: 1,
-                recycled_bytes: 1,
-                skipped: 8
-            }
+            reasons(&outcome),
+            [
+                Changed, Changed, NotAllowed, NotAllowed, NotAllowed, NotAllowed, NotAllowed,
+                NotAllowed
+            ]
         );
+        assert_eq!(outcome.left[0].path, young);
+        assert_eq!(outcome.not_reached, 0);
     }
 
     #[test]
@@ -1066,7 +1187,8 @@ mod tests {
         let mut sent = Vec::new();
         let outcome = fake.clean(&chosen, &mut sent);
         assert_eq!(sent, [fake.real(&fine)]);
-        assert_eq!((outcome.recycled, outcome.skipped), (1, 1));
+        assert_eq!(outcome.recycled, 1);
+        assert_eq!(reasons(&outcome), [Why::Changed]);
     }
 
     #[test]
@@ -1078,7 +1200,7 @@ mod tests {
         let mut sent = Vec::new();
         let outcome = fake.clean_on(&[&candidate], &|_| false, &mut sent);
         assert!(sent.is_empty());
-        assert_eq!(outcome.skipped, 1);
+        assert_eq!(reasons(&outcome), [Why::NotAllowed]);
     }
 
     #[test]
@@ -1091,11 +1213,66 @@ mod tests {
             on_fixed_drive: &|_| true,
             profile: Some(r"C:\Users\a"),
         };
-        let outcome = recycle_at(&[&candidate], fake.now, &checks, &|w| fake.real(w), |_| {
-            false
-        });
-        assert_eq!((outcome.recycled, outcome.skipped), (0, 1));
+        let outcome = recycle_at(
+            &[&candidate],
+            fake.now,
+            &checks,
+            &|w| fake.real(w),
+            |_| Err(Why::NoRoom),
+            |_| true,
+        );
+        assert_eq!((outcome.recycled, outcome.recycled_bytes), (0, 0));
+        assert_eq!(reasons(&outcome), [Why::NoRoom]);
         assert!(fake.real(&old).exists());
+    }
+
+    #[test]
+    fn stops_when_asked_and_says_how_many_were_not_reached() {
+        let fake = Fake::new();
+        let all: Vec<Candidate> = (0..4)
+            .map(|id| temp_file(id, &format!(r"{TEMP}\{id}.log")))
+            .collect();
+        for candidate in &all {
+            fake.make(&candidate.path, 30);
+        }
+        let chosen: Vec<&Candidate> = all.iter().collect();
+        let checks = Checks {
+            on_fixed_drive: &|_| true,
+            profile: Some(r"C:\Users\a"),
+        };
+        let mut heard = Vec::new();
+        let outcome = recycle_at(
+            &chosen,
+            fake.now,
+            &checks,
+            &|w| fake.real(w),
+            |_| Ok(()),
+            |done| {
+                heard.push(done);
+                done < 2
+            },
+        );
+        assert_eq!(heard, [0, 1, 2]);
+        assert_eq!((outcome.recycled, outcome.not_reached), (2, 2));
+        assert!(outcome.left.is_empty());
+    }
+
+    #[test]
+    fn python_caches_among_documents_are_not_offered() {
+        let made = |name: &str| folder(name, vec![file("a.pyc", 5, 30)], vec![]);
+        let artur = folder(
+            "artur",
+            vec![],
+            vec![
+                folder("Documents", vec![], vec![made("__pycache__")]),
+                folder("code", vec![], vec![made("__pycache__")]),
+            ],
+        );
+        let tree = folder("C:\\", vec![], vec![folder("Users", vec![], vec![artur])]);
+        assert_eq!(
+            paths(&plan(&tree, "C:", &[], Some(r"C:\Users\artur"), NOW)),
+            [(r"C:\Users\artur\code\__pycache__", Group::Caches)]
+        );
     }
 
     #[cfg(unix)]
@@ -1127,7 +1304,7 @@ mod tests {
         let mut sent = Vec::new();
         let outcome = fake.clean(&chosen, &mut sent);
         assert!(sent.is_empty(), "{sent:?}");
-        assert_eq!(outcome.skipped, 3);
+        assert_eq!(reasons(&outcome), [Why::Link; 3]);
         assert!(keep.exists());
     }
 }

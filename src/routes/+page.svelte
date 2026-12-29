@@ -15,6 +15,7 @@
 
   let scanRoot = $state<string | null>(null);
   let scanning = $state(false);
+  let cleaning = $state(false);
   let progress = $state<ScanProgress | null>(null);
   let summary = $state<ScanSummary | null>(null);
   let message = $state("");
@@ -54,7 +55,7 @@
   </header>
 
   {#if fast !== null}
-    <FastMode enabled={fast} />
+    <FastMode enabled={fast} busy={cleaning} />
   {/if}
 
   {#if loading}
@@ -64,7 +65,7 @@
   {:else}
     <section aria-label="Диски" class="drives">
       {#each drives as drive (drive.root)}
-        <DriveCard {drive} {scanning} onscan={scan} />
+        <DriveCard {drive} scanning={scanning || cleaning} onscan={scan} />
       {/each}
     </section>
     {#if scanRoot}
@@ -76,6 +77,7 @@
           {message}
           fast={fast === true}
           oncancel={cancelScan}
+          bind:cleaning
           onrescan={() => scanRoot && scan(scanRoot)}
         />
       {/key}

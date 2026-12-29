@@ -14,6 +14,7 @@
     fast,
     oncancel,
     onrescan,
+    cleaning = $bindable(),
   }: {
     root: string;
     progress: ScanProgress | null;
@@ -24,6 +25,8 @@
     oncancel: () => void;
     /** Scans the same drive again, after a clean-up. */
     onrescan: () => void;
+    /** Whether files are moving to the Recycle Bin now. */
+    cleaning: boolean;
   } = $props();
 
   let view = $state<"map" | "folders" | "files" | "clean">("map");
@@ -50,10 +53,10 @@
       </p>
     {/if}
     <div class="tabs" role="group" aria-label="Як показати">
-      <button type="button" aria-pressed={view === "map"} onclick={() => (view = "map")}>Карта</button>
-      <button type="button" aria-pressed={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
-      <button type="button" aria-pressed={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
-      <button type="button" aria-pressed={view === "clean"} onclick={() => (view = "clean")}>Можна прибрати</button>
+      <button type="button" disabled={cleaning} aria-pressed={view === "map"} onclick={() => (view = "map")}>Карта</button>
+      <button type="button" disabled={cleaning} aria-pressed={view === "folders"} onclick={() => (view = "folders")}>Папки</button>
+      <button type="button" disabled={cleaning} aria-pressed={view === "files"} onclick={() => (view = "files")}>Найбільші файли</button>
+      <button type="button" disabled={cleaning} aria-pressed={view === "clean"} onclick={() => (view = "clean")}>Можна прибрати</button>
     </div>
     {#if view === "map"}
       <DiskMap {root} bind:path />
@@ -62,7 +65,7 @@
     {:else if view === "files"}
       <BiggestFiles {root} onopen={openFolder} />
     {:else}
-      <CleanupPanel {onrescan} />
+      <CleanupPanel {onrescan} bind:working={cleaning} />
     {/if}
   {:else if message}
     <p role="status">{message}</p>
@@ -161,6 +164,11 @@
     min-height: 44px;
     border-radius: 999px;
     padding: 0 16px;
+  }
+
+  .tabs button:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .tabs button[aria-pressed="true"] {

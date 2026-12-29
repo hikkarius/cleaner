@@ -1,7 +1,7 @@
 <script lang="ts">
   import { restartAsAdmin } from "$lib/fast-mode";
 
-  let { enabled }: { enabled: boolean } = $props();
+  let { enabled, busy }: { enabled: boolean; /** The program must not restart now. */ busy: boolean } = $props();
 
   let asking = $state(false);
   let message = $state("");
@@ -31,7 +31,7 @@
       <!-- Always in the page, so a screen reader reads the text when it appears. -->
       <p role="status" class="message">{message}</p>
     </div>
-    <button type="button" disabled={asking} onclick={enable}>
+    <button type="button" disabled={asking || busy} onclick={enable}>
       {asking ? "Чекаю на Windows…" : "Увімкнути"}
     </button>
   </section>

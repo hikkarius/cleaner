@@ -2,20 +2,33 @@
   import { formatBytes } from "$lib/format";
   import { formatDate } from "$lib/scan";
   import {
+    cancelCleanup,
     chosenItems,
     chosenTotal,
+    closeBrowserHelps,
     groupState,
     initialSelection,
+    leftByReason,
     loadCleanup,
+    onCleanupProgress,
+    openRecycleBin,
     recycleItems,
     setGroup,
     setItem,
     type CleanupGroup,
+    type CleanupProgress,
     type NoOffer,
     type Outcome,
   } from "$lib/cleanup";
 
-  let { onrescan }: { onrescan: () => void } = $props();
+  let {
+    onrescan,
+    working = $bindable(),
+  }: {
+    onrescan: () => void;
+    /** Files are moving to the Recycle Bin now, so the rest of the window must wait. */
+    working: boolean;
+  } = $props();
 
   let groups = $state<CleanupGroup[] | null>(null);
   let generation = $state(0);
@@ -23,7 +36,9 @@
   let failed = $state(false);
   let selected = $state(new Set<number>());
   let open = $state(new Set<string>());
-  let working = $state(false);
+  let progress = $state<CleanupProgress | null>(null);
+  let stopping = $state(false);
+  let binFailed = $state(false);
   let outcome = $state<Outcome | null>(null);
   let dialog = $state<HTMLDialogElement | null>(null);
 
@@ -61,26 +76,81 @@
     open = next;
   }
 
+  /** How many things of each reason the result lists. */
+  const LEFT_NAMES = 5;
+
   async function confirm() {
     dialog?.close();
     working = true;
-    outcome = await recycleItems(generation, [...selected]);
-    failed = outcome === null;
-    working = false;
+    stopping = false;
+    progress = null;
+    let unlisten: (() => void) | undefined;
+    try {
+      unlisten = await onCleanupProgress((p) => (progress = p));
+      outcome = await recycleItems(generation, [...selected]);
+    } finally {
+      unlisten?.();
+      failed = outcome === null;
+      working = false;
+    }
+  }
+
+  async function stop() {
+    stopping = true;
+    await cancelCleanup();
+  }
+
+  async function openBin() {
+    binFailed = !(await openRecycleBin());
   }
 </script>
 
-{#if outcome}
-  <div class="done" role="status">
-    <p class="big">У Кошику: {outcome.recycled.toLocaleString("uk-UA")} на {formatBytes(outcome.recycled_bytes)}.</p>
-    {#if outcome.skipped > 0}
+{#if working}
+  <div class="done">
+    <p class="big" role="status">{stopping ? "Зупиняю після цього файлу…" : "Переношу в Кошик…"}</p>
+    <progress aria-label="Скільки перенесено" max={progress?.total ?? total.count} value={progress?.done ?? 0}></progress>
+    <p>{(progress?.done ?? 0).toLocaleString("uk-UA")} з {(progress?.total ?? total.count).toLocaleString("uk-UA")}</p>
+    <button type="button" disabled={stopping} onclick={stop}>Зупинити</button>
+  </div>
+{:else if outcome}
+  <div class="done">
+    <p class="big" role="status">У Кошику: {outcome.recycled.toLocaleString("uk-UA")} на {formatBytes(outcome.recycled_bytes)}</p>
+    {#if outcome.not_reached > 0}
+      <p>Зупинено. Ще не чіпав: {outcome.not_reached.toLocaleString("uk-UA")}.</p>
+    {/if}
+    {#if outcome.recycled > 0}
       <p>
-        Залишились на місці: {outcome.skipped.toLocaleString("uk-UA")}. Вони зараз відкриті, змінились після сканування,
-        не вміщаються в Кошик або вже не підходять під правила. Назавжди програма нічого не видаляє.
+        Місце на диску звільниться, коли очистиш Кошик у Windows. Доти все можна повернути. Сама програма Кошик не очищає.
       </p>
     {/if}
-    <p>Усе можна повернути з Кошика. Щоб побачити нові розміри, проскануй диск ще раз.</p>
-    <button type="button" class="primary" onclick={onrescan}>Сканувати ще раз</button>
+    <div class="actions start">
+      <button type="button" class="primary" onclick={openBin}>Відкрити Кошик</button>
+      <button type="button" onclick={onrescan}>Сканувати ще раз</button>
+    </div>
+    {#if binFailed}
+      <p role="status">Windows не відкрила Кошик. Відкрий його значком на робочому столі.</p>
+    {/if}
+    {#if outcome.left.length > 0}
+      <h3>Лишилось на місці: {outcome.left.length.toLocaleString("uk-UA")}</h3>
+      {#if closeBrowserHelps(outcome.left)}
+        <p>Щоб прибрати кеш, закрий браузер, проскануй диск ще раз і повтори.</p>
+      {/if}
+      <ul class="summary">
+        {#each leftByReason(outcome.left) as { reason, bytes, items } (reason)}
+          <li>
+            <div class="row"><span>{reason}: {items.length.toLocaleString("uk-UA")}</span><span>{formatBytes(bytes)}</span></div>
+            <ul class="names">
+              {#each items.slice(0, LEFT_NAMES) as item (item.path)}
+                <li title={item.path}>{item.path}</li>
+              {/each}
+              {#if items.length > LEFT_NAMES}
+                <li class="more">і ще {(items.length - LEFT_NAMES).toLocaleString("uk-UA")}</li>
+              {/if}
+            </ul>
+          </li>
+        {/each}
+      </ul>
+    {/if}
   </div>
 {:else if noOffer === "rescan"}
   <p class="quiet" role="status">Диск уже прибирали після цього сканування. Проскануй його ще раз, щоб побачити нові розміри.</p>
@@ -152,8 +222,8 @@
   </ul>
   <div class="bar">
     <p>Вибрано: {total.count.toLocaleString("uk-UA")} на <strong>{formatBytes(total.bytes)}</strong></p>
-    <button type="button" class="primary" disabled={total.count === 0 || working} onclick={() => dialog?.showModal()}>
-      {working ? "Переношу в Кошик…" : "Прибрати…"}
+    <button type="button" class="primary" disabled={total.count === 0} onclick={() => dialog?.showModal()}>
+      Прибрати…
     </button>
   </div>
 {/if}
@@ -179,7 +249,7 @@
   </ul>
   <p class="sum">Разом: <strong>{formatBytes(total.bytes)}</strong></p>
   <p>
-    Усе піде в Кошик Windows, і будь-що звідти можна повернути. Перед перенесенням програма ще раз перевірить кожен шлях,
+    Усе піде в Кошик Windows, і будь-що звідти можна повернути. Місце звільниться, коли очистиш Кошик. Перед перенесенням програма ще раз перевірить кожен шлях,
     а що не вміститься в Кошик, лишиться на місці.
   </p>
   <p class="note">
@@ -347,6 +417,27 @@
     flex-direction: column;
     gap: 8px;
     align-items: flex-start;
+  }
+
+  .done .summary {
+    align-self: stretch;
+  }
+
+  .done h3 {
+    margin: 8px 0 0;
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  progress {
+    width: 100%;
+    height: 8px;
+    accent-color: #2dd4bf;
+  }
+
+  .actions.start {
+    margin: 4px 0;
+    justify-content: flex-start;
   }
 
   .big {

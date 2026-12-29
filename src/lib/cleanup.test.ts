@@ -1,14 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.fn();
+const listen = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
 const {
+  cancelCleanup,
   chosenItems,
   chosenTotal,
+  closeBrowserHelps,
   groupState,
   initialSelection,
+  leftByReason,
   loadCleanup,
+  onCleanupProgress,
+  openRecycleBin,
   recycleItems,
   setGroup,
   setItem,
@@ -93,18 +100,55 @@ describe("selection", () => {
   });
 });
 
+describe("what was left", () => {
+  const left = (path: string, bytes: number, why: "busy" | "changed", group: "temp" | "caches" = "temp") => ({
+    path,
+    bytes,
+    why,
+    group,
+  });
+
+  it("is gathered by reason, biggest first", () => {
+    const groups = leftByReason([left("a", 5, "changed"), left("b", 10, "busy"), left("c", 20, "busy")]);
+    expect(groups.map((g) => [g.bytes, g.items.map((i) => i.path)])).toEqual([
+      [30, ["c", "b"]],
+      [5, ["a"]],
+    ]);
+    expect(leftByReason([])).toEqual([]);
+  });
+
+  it("advises to close the browser only for a cache in use", () => {
+    expect(closeBrowserHelps([left("a", 1, "busy", "caches")])).toBe(true);
+    expect(closeBrowserHelps([left("a", 1, "busy"), left("b", 1, "changed", "caches")])).toBe(false);
+  });
+});
+
 describe("talking to the core", () => {
+  it("follows, stops and opens the Recycle Bin", async () => {
+    const seen: unknown[] = [];
+    await onCleanupProgress((p) => seen.push(p));
+    expect(listen.mock.calls[0][0]).toBe("cleanup-progress");
+    listen.mock.calls[0][1]({ payload: { done: 1, total: 3 } });
+    expect(seen).toEqual([{ done: 1, total: 3 }]);
+    await cancelCleanup();
+    expect(invoke).toHaveBeenLastCalledWith("cancel_cleanup");
+    invoke.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("no Tauri"));
+    await expect(openRecycleBin()).resolves.toBe(true);
+    await expect(openRecycleBin()).resolves.toBe(false);
+  });
+
   it("asks for the plan and sends the chosen ids", async () => {
     const offer = { generation: 3, groups: [temp] };
     invoke
       .mockResolvedValueOnce(offer)
-      .mockResolvedValueOnce({ recycled: 2, recycled_bytes: 150, skipped: 0 });
+      .mockResolvedValueOnce({ recycled: 2, recycled_bytes: 150, left: [], not_reached: 0 });
     await expect(loadCleanup()).resolves.toEqual(offer);
     expect(invoke).toHaveBeenCalledWith("cleanup_plan");
     await expect(recycleItems(3, [0, 1])).resolves.toEqual({
       recycled: 2,
       recycled_bytes: 150,
-      skipped: 0,
+      left: [],
+      not_reached: 0,
     });
     expect(invoke).toHaveBeenLastCalledWith("recycle_items", {
       generation: 3,
