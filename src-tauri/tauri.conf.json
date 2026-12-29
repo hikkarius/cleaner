@@ -28,7 +28,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkxMzJCQjg0QTE1ODY0NUEKUldSYVpGaWhoTHN5a1NLd2pGL3VkbEI5V0dlZiszY25Xa1ZMNnZWbHRuemk3VWNOWkRkTWVPdy8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgwMTAxN0JGQkFDRTdCNEUKUldST2U4NjZ2eGNRZ0ZGRW1VM3gyK1VWV0pDNGhsTExsaE9oUlJRYVNwUmhuLzIxckkrU0Z1V3oK",
       "endpoints": ["https://github.com/hikkarius/cleaner/releases/latest/download/latest.json"]
     }
   },
