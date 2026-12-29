@@ -9,7 +9,7 @@ const {
   cancelCleanup,
   chosenItems,
   chosenTotal,
-  closeBrowserHelps,
+  closeProgramsHelps,
   groupState,
   initialSelection,
   leftByReason,
@@ -118,8 +118,8 @@ describe("what was left", () => {
   });
 
   it("advises to close the browser only for a cache in use", () => {
-    expect(closeBrowserHelps([left("a", 1, "busy", "caches")])).toBe(true);
-    expect(closeBrowserHelps([left("a", 1, "busy"), left("b", 1, "changed", "caches")])).toBe(false);
+    expect(closeProgramsHelps([left("a", 1, "busy", "caches")])).toBe(true);
+    expect(closeProgramsHelps([left("a", 1, "busy"), left("b", 1, "changed", "caches")])).toBe(false);
   });
 });
 

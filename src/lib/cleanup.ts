@@ -60,8 +60,8 @@ export function leftByReason(left: Left[]): { reason: string; bytes: number; ite
     .sort((a, b) => b.bytes - a.bytes);
 }
 
-/** Whether a cache stayed because its program is open: closing the browser would help. */
-export function closeBrowserHelps(left: Left[]): boolean {
+/** Whether a cache stayed because its program is open: closing it would help. */
+export function closeProgramsHelps(left: Left[]): boolean {
   return left.some((l) => l.group === "caches" && l.why === "busy");
 }
 

@@ -113,6 +113,11 @@ const fn personal(pattern: &'static [&'static str], what: &'static str) -> Place
     }
 }
 
+/// A cache its program makes again.
+const fn cache(pattern: &'static [&'static str], what: &'static str) -> PlaceRule {
+    place(pattern, Kind::Cache, Safety::Safe, what)
+}
+
 /// A place that is handled only as a whole, through Windows or the Recycle Bin.
 const fn whole(
     pattern: &'static [&'static str],
@@ -127,6 +132,10 @@ const fn whole(
 }
 
 const BROWSER_CACHE: &str = "Кеш браузера: збережені сторінки, щоб відкривати їх швидше. Можна прибрати, браузер завантажить знову.";
+const APP_CACHE: &str = "Кеш програми. Можна прибрати: програма створить його знову, твої дані й налаштування лишаться.";
+const SHADER_CACHE: &str = "Кеш відеокарти для ігор і програм. Можна прибрати, перший запуск ігор після цього буде трохи довшим.";
+const PACKAGE_CACHE: &str = "Завантажені пакети для програмування (npm, pip та інші). Можна прибрати, за потреби завантажаться знову.";
+const ADOBE_CACHE: &str = "Кеш відео з Premiere Pro та After Effects. Можна прибрати, програма створить його знову, коли відкриєш проєкт.";
 const STEAM: &str = "Ігри зі Steam. Видаляй їх через сам Steam.";
 const PROGRAMS: &str = "Встановлені програми. Видаляй їх через Параметри → Програми, а не вручну.";
 const YOUR_FILES: &str = "Твої файли: що з них потрібне, вирішуєш ти.";
@@ -346,17 +355,46 @@ const PLACES: &[PlaceRule] = &[
             "*",
             "AppData",
             "Local",
+            "Microsoft",
+            "Windows",
+            "WER",
+            "ReportArchive",
+        ],
+        Kind::Temp,
+        Safety::Safe,
+        "Звіти про збої програм. Для роботи не потрібні.",
+    ),
+    place(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Microsoft",
+            "Windows",
+            "WER",
+            "ReportQueue",
+        ],
+        Kind::Temp,
+        Safety::Safe,
+        "Звіти про збої програм. Для роботи не потрібні.",
+    ),
+    // Caches. The clean-up lets each through only if `clean::is_protected` knows its name too.
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
             "Google",
             "Chrome",
             "User Data",
             "*",
             "Cache",
         ],
-        Kind::Cache,
-        Safety::Safe,
         BROWSER_CACHE,
     ),
-    place(
+    cache(
         &[
             "Users",
             "*",
@@ -368,11 +406,23 @@ const PLACES: &[PlaceRule] = &[
             "*",
             "Code Cache",
         ],
-        Kind::Cache,
-        Safety::Safe,
         BROWSER_CACHE,
     ),
-    place(
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Google",
+            "Chrome",
+            "User Data",
+            "*",
+            "GPUCache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
         &[
             "Users",
             "*",
@@ -384,11 +434,9 @@ const PLACES: &[PlaceRule] = &[
             "*",
             "Cache",
         ],
-        Kind::Cache,
-        Safety::Safe,
         BROWSER_CACHE,
     ),
-    place(
+    cache(
         &[
             "Users",
             "*",
@@ -400,17 +448,245 @@ const PLACES: &[PlaceRule] = &[
             "*",
             "Code Cache",
         ],
-        Kind::Cache,
-        Safety::Safe,
         BROWSER_CACHE,
     ),
-    place(
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Microsoft",
+            "Edge",
+            "User Data",
+            "*",
+            "GPUCache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "BraveSoftware",
+            "Brave-Browser",
+            "User Data",
+            "*",
+            "Cache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "BraveSoftware",
+            "Brave-Browser",
+            "User Data",
+            "*",
+            "Code Cache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "BraveSoftware",
+            "Brave-Browser",
+            "User Data",
+            "*",
+            "GPUCache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Vivaldi",
+            "User Data",
+            "*",
+            "Cache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Vivaldi",
+            "User Data",
+            "*",
+            "Code Cache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Vivaldi",
+            "User Data",
+            "*",
+            "GPUCache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Opera Software",
+            "*",
+            "Cache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Opera Software",
+            "*",
+            "*",
+            "Cache",
+        ],
+        BROWSER_CACHE,
+    ),
+    cache(
         &[
             "Users", "*", "AppData", "Local", "Mozilla", "Firefox", "Profiles", "*", "cache2",
         ],
-        Kind::Cache,
-        Safety::Safe,
         BROWSER_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "discord", "Cache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "discord", "Code Cache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "discord", "GPUCache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Slack", "Cache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Slack", "Code Cache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Slack", "GPUCache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Code", "Cache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Code", "Code Cache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Code", "GPUCache"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Roaming", "Code", "CachedData"],
+        APP_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "D3DSCache"],
+        SHADER_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "NVIDIA", "DXCache"],
+        SHADER_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "NVIDIA", "GLCache"],
+        SHADER_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "LocalLow",
+            "NVIDIA",
+            "PerDriverVersion",
+            "DXCache",
+        ],
+        SHADER_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "AMD", "DxCache"],
+        SHADER_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "AMD", "DxcCache"],
+        SHADER_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "npm-cache"],
+        PACKAGE_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "pip", "Cache"],
+        PACKAGE_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "Yarn", "Cache"],
+        PACKAGE_CACHE,
+    ),
+    cache(
+        &["Users", "*", "AppData", "Local", "NuGet", "v3-cache"],
+        PACKAGE_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Roaming",
+            "Adobe",
+            "Common",
+            "Media Cache Files",
+        ],
+        ADOBE_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Roaming",
+            "Adobe",
+            "Common",
+            "Media Cache",
+        ],
+        ADOBE_CACHE,
     ),
     personal(
         &["Users", "*", "Downloads"],
@@ -729,6 +1005,34 @@ mod tests {
 
     fn folder(path: &str) -> Class {
         classify(&at(path), true)
+    }
+
+    #[test]
+    fn everything_safe_passes_the_second_wall_and_its_neighbours_do_not() {
+        for rule in PLACES.iter().filter(|rule| rule.safety == Safety::Safe) {
+            let named: Vec<&str> = rule
+                .pattern
+                .iter()
+                .map(|part| if *part == "*" { "x" } else { part })
+                .collect();
+            let inside = format!("C:\\{}\\thing", named.join("\\"));
+            assert!(!crate::clean::is_protected(&inside), "{inside}");
+        }
+        for kept in [
+            r"C:\Users\a\AppData\Roaming\discord\Local Storage",
+            r"C:\Users\a\AppData\Roaming\Code\User\settings.json",
+            r"C:\Users\a\AppData\Local\Google\Chrome\User Data\Default\Login Data",
+            r"C:\Users\a\AppData\Local\NVIDIA\NvBackend",
+            r"C:\Users\a\AppData\Roaming\Adobe\Common\Motion Graphics Templates",
+            r"C:\Users\a\AppData\Roaming\npm\node_modules",
+        ] {
+            assert!(crate::clean::is_protected(kept), "{kept}");
+            assert_eq!(
+                classify(&below_drive(kept), true).safety,
+                Safety::Keep,
+                "{kept}"
+            );
+        }
     }
 
     #[test]

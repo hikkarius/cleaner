@@ -88,7 +88,7 @@ impl Group {
             ),
             Group::Caches => (
                 "Кеші",
-                "Кеші браузерів і Python. Програми створять їх знову, перші сторінки відкриються трохи повільніше.",
+                "Кеші браузерів, ігор, Discord, VS Code, Adobe та інших програм. Вони створять їх знову, перший запуск буде трохи повільнішим.",
             ),
             Group::Installers => (
                 "Інсталятори в Завантаженнях",
@@ -306,7 +306,24 @@ pub fn is_protected(path: &str) -> bool {
     ];
     const OWN: &[&str] = &["Desktop", "Documents", "Pictures", "Videos", "Music"];
     /// Folders in `AppData` that may go, themselves or by parts.
-    const CACHES: &[&str] = &["Cache", "Code Cache", "cache2", "CrashDumps"];
+    const CACHES: &[&str] = &[
+        "Cache",
+        "Code Cache",
+        "GPUCache",
+        "CachedData",
+        "cache2",
+        "CrashDumps",
+        "ReportArchive",
+        "ReportQueue",
+        "D3DSCache",
+        "DXCache",
+        "DxcCache",
+        "GLCache",
+        "npm-cache",
+        "v3-cache",
+        "Media Cache",
+        "Media Cache Files",
+    ];
     let below = below_drive(path);
     let is = |index: usize, names: &[&str]| {
         below
@@ -441,7 +458,7 @@ fn recycle_at(
 }
 
 /// The most entries a folder may hold for the check below; a bigger one is left for another time.
-const DEEP_CHECK_LIMIT: usize = 20_000;
+const DEEP_CHECK_LIMIT: usize = 100_000;
 
 /// The second check, just before the Recycle Bin: the Windows path must still be allowed, every
 /// folder on the way must still be a real folder, and the thing itself must still be what the plan
