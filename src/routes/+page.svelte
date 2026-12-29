@@ -244,10 +244,13 @@
   }
 
   h1 {
-    flex: 1;
     margin: 0;
     font-size: 26px;
     font-weight: 600;
+  }
+
+  header h1 {
+    flex: 1;
   }
 
   .foot {
