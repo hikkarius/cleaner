@@ -27,6 +27,9 @@ pub enum Refusal {
     Game,
 }
 
+/// Folders at the top of a drive where launchers put their games.
+const LAUNCHERS: &[&str] = &["XboxGames", "Riot Games", "Epic Games", "GOG Games"];
+
 /// Why the thing at `below` on `drive` (`C:`) can't be picked; `None` when it can. `class` is what
 /// it is, `folder` its contents when it is a folder, `profile` the person's own `C:\Users\artur`.
 pub fn refusal(
@@ -67,7 +70,8 @@ pub fn refusal(
             .iter()
             .any(|sub| sub.name.eq_ignore_ascii_case("steamapps"))
     });
-    if class.kind == Kind::Games || holds_games {
+    let of_launcher = LAUNCHERS.iter().any(|name| top.eq_ignore_ascii_case(name));
+    if class.kind == Kind::Games || holds_games || of_launcher {
         return Some(Refusal::Game);
     }
     // Names Windows keeps for itself start with `$`; what an update left behind, only Windows removes.
@@ -204,6 +208,8 @@ mod tests {
             (r"D:\Users\a\Videos\film.mp4", OtherProfile),
             (r"C:\Users\a\OneDrive\Desktop\x.txt", Cloud),
             (r"D:\SteamLibrary\steamapps\common\Game", Game),
+            (r"D:\Riot Games", Game),
+            (r"C:\XboxGames\Forza", Game),
         ] {
             assert_eq!(ask(path, !path.ends_with(".DAT")), Some(why), "{path}");
         }
