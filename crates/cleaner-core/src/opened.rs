@@ -193,7 +193,7 @@ fn prefetch_program(file_name: &str) -> Option<(String, String)> {
 /// The local path a Windows shortcut (`.lnk`) points to, read from its LinkInfo as the
 /// MS-SHLLINK format describes; `None` when it has none or the bytes are not a shortcut.
 #[cfg(any(windows, test))]
-fn link_target(bytes: &[u8]) -> Option<String> {
+pub(crate) fn link_target(bytes: &[u8]) -> Option<String> {
     const HEADER_SIZE: usize = 0x4C;
     const HAS_ID_LIST: u32 = 0x1;
     const HAS_LINK_INFO: u32 = 0x2;

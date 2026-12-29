@@ -3,7 +3,15 @@ import { WHY, type Why } from "./cleanup";
 import type { ScanSummary } from "./scan";
 
 /** Why a thing can't be sent to the Recycle Bin by hand, as the Rust core's `pick::Refusal`. */
-export type Refusal = "protected" | "main_folder" | "other_profile" | "cloud" | "game";
+export type Refusal =
+  | "protected"
+  | "program"
+  | "project"
+  | "holds_program"
+  | "main_folder"
+  | "other_profile"
+  | "cloud"
+  | "game";
 
 /** One thing of the last scan that the person asked about. */
 export type Target = {
@@ -22,6 +30,9 @@ export type At = { x: number; y: number };
 
 export const REFUSALS: Record<Refusal, string> = {
   protected: "Захищено: це Windows, програми або їхні дані.",
+  program: "Це частина програми на цьому комп'ютері. Видаляй її через Параметри → Програми.",
+  project: "Це частина проєкту з кодом. Без неї він може не запуститися.",
+  holds_program: "Усередині є програма або проєкт із кодом. Відкрий папку й прибирай окремі речі.",
   main_folder: "Це основна папка. Прибрати можна окремі речі всередині.",
   other_profile: "Це файли іншого користувача.",
   cloud: "Це OneDrive: звідси файл зник би і з хмари. Видаляй його через Провідник.",

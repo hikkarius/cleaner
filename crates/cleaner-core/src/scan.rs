@@ -8,8 +8,9 @@
 
 use crate::categories::{Category, CategoryTotal};
 use crate::classify::{Class, classify};
+use crate::in_use::InUse;
 use crate::opened::{History, Opened};
-use crate::pick::{Refusal, refusal};
+use crate::pick::{Refusal, around, marked, refusal};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::fs;
@@ -372,6 +373,7 @@ pub struct Entry {
 }
 
 /// Where a folder of the tree lies, for telling what its entries are and when they were opened.
+#[derive(Clone, Copy)]
 pub struct Place<'a> {
     /// `C:` for a drive; empty when the scanned folder is not on a lettered drive.
     pub drive: &'a str,
@@ -380,6 +382,10 @@ pub struct Place<'a> {
     pub history: &'a History,
     /// The person's own folder, `C:\Users\artur`: only there personal files can be picked.
     pub profile: Option<&'a str>,
+    /// The programs and main folders this computer uses, wherever they lie.
+    pub in_use: &'a InUse,
+    /// The program or code project this folder is part of, from [`crate::pick::around`].
+    pub around: Option<Refusal>,
 }
 
 impl Place<'_> {
@@ -448,7 +454,8 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
                 Item::Folder(f) => Some(f),
                 Item::File(_) => None,
             };
-            let refusal = refusal(at.drive, &path, class, contents, at.profile);
+            let refusal = refusal(at, &path, class, contents);
+            let class = marked(class, refusal);
             path.pop();
             let full = at.full_path(&[], name);
             match item {
@@ -564,9 +571,14 @@ pub fn largest_files(
             let mut path: Vec<String> = base.below.iter().chain(&folders).cloned().collect();
             path.push(name.clone());
             let class = classify(&path, false);
+            let at = Place {
+                around: around(tree, &folders, base),
+                ..*base
+            };
+            let refusal = refusal(&at, &path, class, None);
             FileHit {
-                class,
-                refusal: refusal(base.drive, &path, class, None, base.profile),
+                class: marked(class, refusal),
+                refusal,
                 opened: base
                     .history
                     .for_file(&base.full_path(&folders, &name), accessed),
@@ -595,12 +607,16 @@ mod tests {
     use super::*;
     use crate::classify::Safety;
 
+    static NOTHING: std::sync::LazyLock<InUse> = std::sync::LazyLock::new(InUse::default);
+
     fn nowhere(history: &History) -> Place<'_> {
         Place {
             drive: "",
             below: &[],
             history,
             profile: Some(r"C:\Users\a"),
+            in_use: &NOTHING,
+            around: None,
         }
     }
 
@@ -610,6 +626,8 @@ mod tests {
             below,
             history,
             profile: Some(r"C:\Users\a"),
+            in_use: &NOTHING,
+            around: None,
         }
     }
     use std::fs::File;

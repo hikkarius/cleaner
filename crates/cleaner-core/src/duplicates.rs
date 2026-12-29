@@ -6,11 +6,11 @@
 //! programs keep equal files on purpose, and so do code projects. Nothing is chosen for the person, and [`recycle_copies`]
 //! never lets the last copy go.
 
-use crate::classify::{Kind, classify};
+use crate::classify::{Kind, below_drive, classify};
 use crate::clean::{Checks, Left, Outcome, Why, is_link, still_there};
 use crate::history::Gone;
 use crate::opened::Opened;
-use crate::pick::refusal;
+use crate::pick::{part_of, refusal};
 use crate::scan::{FolderNode, Place};
 use rayon::prelude::*;
 use serde::Serialize;
@@ -156,17 +156,9 @@ fn find_at(
     })
 }
 
-/// Whether a program is being made in the folder: Git keeps its own there. Such a program looks for its
-/// files where it put them, equal or not. The person's own main folder does not count: some people keep
-/// their settings in Git.
-fn is_code_project(folder: &FolderNode, path: &str, base: &Place) -> bool {
-    let of_git = folder.folders.iter().any(|f| f.name == ".git")
-        || folder.files.iter().any(|f| f.name == ".git");
-    of_git && !base.profile.is_some_and(|p| p.eq_ignore_ascii_case(path))
-}
-
-/// Every file big enough and wholly on this disk, by size, code projects left out: reading one that is
-/// in the cloud would download it.
+/// Every file big enough and wholly on this disk, by size: reading one that is in the cloud would
+/// download it. Programs and code projects are left out: they look for their files where they put
+/// them, equal or not.
 fn collect(
     folder: &FolderNode,
     base: &Place,
@@ -187,12 +179,13 @@ fn collect(
         }
     }
     for sub in &folder.folders {
-        if is_code_project(sub, &base.full_path(folders, &sub.name), base) {
-            continue;
+        let path = base.full_path(folders, &sub.name);
+        let class = classify(&below_drive(&path), true);
+        if part_of(None, Some(sub), &path, class, base).is_none() {
+            folders.push(sub.name.clone());
+            collect(sub, base, folders, by_size);
+            folders.pop();
         }
-        folders.push(sub.name.clone());
-        collect(sub, base, folders, by_size);
-        folders.pop();
     }
 }
 
@@ -211,7 +204,7 @@ fn is_own(twin: &Twin, base: &Place) -> bool {
             | Kind::Installers
             | Kind::Personal
     );
-    own && refusal(base.drive, &path, class, None, base.profile).is_none()
+    own && refusal(base, &path, class, None).is_none()
 }
 
 /// The groups of equal files among `files`, all of `bytes` size.
@@ -431,7 +424,7 @@ fn recycle_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classify::below_drive;
+    use crate::in_use::InUse;
     use crate::opened::History;
     use crate::scan::{ScanProgress, scan};
 
@@ -465,6 +458,8 @@ mod tests {
                 below: &[],
                 history: &history,
                 profile: Some(r"C:\Users\a"),
+                in_use: &InUse::default(),
+                around: None,
             };
             find_at(SameSize::of(&tree, &base), search, &|path| self.real(path))
         }
@@ -539,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_in_the_making_keeps_its_files() {
+    fn programs_and_code_projects_keep_their_files() {
         let fake = Fake::new();
         let film = vec![1; MB];
         // A clone has a `.git` folder, a second working copy of it a `.git` file.
@@ -547,6 +542,9 @@ mod tests {
         fake.make(r"D:\studio-2\.git", b"x");
         fake.make(r"D:\studio\data\clip\source.mp4", &film);
         fake.make(r"D:\studio-2\data\source.mp4", &film);
+        fake.make(r"D:\Player\player.exe", b"x");
+        fake.make(r"D:\Player\codec.dll", b"x");
+        fake.make(r"D:\Player\media\intro.mp4", &film);
         fake.make(r"D:\Films\a.mp4", &film);
         let found = fake.find(&Search::default()).expect("not stopped");
         assert!(found.groups.is_empty(), "{found:?}");
