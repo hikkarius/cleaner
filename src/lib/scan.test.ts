@@ -21,6 +21,7 @@ const summary = {
   skipped: 0,
   elapsed_ms: 1400,
   method: "walk" as const,
+  categories: [{ category: "video" as const, bytes: 10, files: 1 }],
 };
 
 describe("startScan", () => {
@@ -87,10 +88,10 @@ describe("browsing the last scan", () => {
 
   it("asks for the biggest files, empty on failure", async () => {
     invoke.mockResolvedValue([{ folders: [], name: "a.bin", bytes: 10, modified: null }]);
-    await expect(loadBiggestFiles()).resolves.toHaveLength(1);
-    expect(invoke).toHaveBeenCalledWith("biggest_files");
+    await expect(loadBiggestFiles("video")).resolves.toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith("biggest_files", { only: "video" });
     invoke.mockRejectedValue("no_scan");
-    await expect(loadBiggestFiles()).resolves.toEqual([]);
+    await expect(loadBiggestFiles(null)).resolves.toEqual([]);
   });
 
   it("joins a Windows path", () => {

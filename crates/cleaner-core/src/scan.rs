@@ -3,6 +3,7 @@
 //! The scan only reads. It never follows symbolic links or junctions, so nothing is counted twice and
 //! nothing outside the scanned folder is reached. Folders it may not read are counted, not fatal.
 
+use crate::categories::{Category, CategoryTotal};
 use crate::classify::{Class, classify};
 use crate::opened::{History, Opened};
 use rayon::prelude::*;
@@ -199,6 +200,8 @@ pub struct ScanSummary {
     pub elapsed_ms: u64,
     /// How the drive was read.
     pub method: ScanMethod,
+    /// What each group (games, video, programs…) takes, biggest first.
+    pub categories: Vec<CategoryTotal>,
 }
 
 /// How a scan read the drive.
@@ -218,8 +221,10 @@ impl ScanSummary {
         progress: &ScanProgress,
         elapsed_ms: u64,
         method: ScanMethod,
+        categories: Vec<CategoryTotal>,
     ) -> Self {
         Self {
+            categories,
             method,
             root,
             bytes: tree.bytes,
@@ -377,8 +382,14 @@ pub struct FileHit {
 
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
 /// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
-/// `base` says where the tree lies, for telling what each file is and when it was opened.
-pub fn largest_files(tree: &FolderNode, base: &Place, limit: usize) -> Vec<FileHit> {
+/// `base` says where the tree lies, for telling what each file is and when it was opened. With
+/// `only`, files of other groups are passed over.
+pub fn largest_files(
+    tree: &FolderNode,
+    base: &Place,
+    limit: usize,
+    only: Option<Category>,
+) -> Vec<FileHit> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
@@ -388,9 +399,24 @@ pub fn largest_files(tree: &FolderNode, base: &Place, limit: usize) -> Vec<FileH
     let mut best: BinaryHeap<Reverse<Candidate>> = BinaryHeap::new();
     let mut stack: Vec<(&FolderNode, Vec<String>)> = vec![(tree, Vec::new())];
     while let Some((folder, path)) = stack.pop() {
+        // The folder's path from the drive down, needed only to tell the group of its files.
+        let mut full: Vec<String> = match only {
+            Some(_) => base.below.iter().chain(&path).cloned().collect(),
+            None => Vec::new(),
+        };
+        let mut wanted = |name: &str| {
+            only.is_none_or(|category| {
+                full.push(name.to_owned());
+                let kind = classify(&full, false).kind;
+                full.pop();
+                Category::of(kind) == category
+            })
+        };
         for file in &folder.files {
             let smallest = best.peek().map(|Reverse((bytes, ..))| *bytes);
-            if best.len() < limit || smallest.is_some_and(|b| file.bytes > b) {
+            if (best.len() < limit || smallest.is_some_and(|b| file.bytes > b))
+                && wanted(&file.name)
+            {
                 best.push(Reverse((
                     file.bytes,
                     path.clone(),
@@ -537,7 +563,14 @@ mod tests {
         let dir = sample();
         let progress = ScanProgress::default();
         let tree = scan(dir.path(), &progress).expect("scans");
-        let summary = ScanSummary::new("X:\\".into(), &tree, &progress, 42, ScanMethod::Walk);
+        let summary = ScanSummary::new(
+            "X:\\".into(),
+            &tree,
+            &progress,
+            42,
+            ScanMethod::Walk,
+            vec![],
+        );
         assert_eq!(
             (summary.bytes, summary.file_count, summary.folder_count),
             (22, 3, 3)
@@ -593,7 +626,7 @@ mod tests {
                 .iter()
                 .all(|e| e.class.safety == Safety::Keep)
         );
-        let hits = largest_files(&tree, &inside(&at, &history), 1);
+        let hits = largest_files(&tree, &inside(&at, &history), 1, None);
         assert_eq!(hits[0].class.safety, Safety::Keep);
         let loose = list_entries(&tree, &nowhere(&history), 50);
         assert!(
@@ -625,7 +658,7 @@ mod tests {
         let history = History::default();
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let hits = largest_files(&tree, &nowhere(&history), 2);
+        let hits = largest_files(&tree, &nowhere(&history), 2, None);
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].name.as_str(), hits[0].bytes), ("a.bin", 10));
         assert!(hits[0].folders.is_empty());
@@ -634,8 +667,21 @@ mod tests {
             hits[1].folders,
             vec!["docs".to_string(), "deep".to_string()]
         );
-        assert_eq!(largest_files(&tree, &nowhere(&history), 10).len(), 3);
-        assert!(largest_files(&tree, &nowhere(&history), 0).is_empty());
+        assert_eq!(largest_files(&tree, &nowhere(&history), 10, None).len(), 3);
+        assert!(largest_files(&tree, &nowhere(&history), 0, None).is_empty());
+    }
+
+    #[test]
+    fn finds_the_biggest_files_of_one_group() {
+        let history = History::default();
+        let dir = sample();
+        let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        // The bigger `a.bin` is of another group.
+        let hits = largest_files(&tree, &nowhere(&history), 1, Some(Category::Files));
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].name, "c.txt");
+        let none = largest_files(&tree, &nowhere(&history), 5, Some(Category::Games));
+        assert!(none.is_empty());
     }
 
     #[test]

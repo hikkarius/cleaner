@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Category, CategoryTotal } from "./categories";
 import type { Class } from "./classes";
 import type { Opened } from "./opened";
 
@@ -14,6 +15,8 @@ export type ScanSummary = {
   elapsed_ms: number;
   /** "fast": read from the drive's table of files; "walk": folder by folder. */
   method: "fast" | "walk";
+  /** What each group takes, biggest first. */
+  categories: CategoryTotal[];
 };
 
 type Entry = {
@@ -80,10 +83,10 @@ export async function loadEntries(path: string[]): Promise<Listing | null> {
   }
 }
 
-/** The biggest files anywhere in the last scan; empty if there is none. */
-export async function loadBiggestFiles(): Promise<FileHit[]> {
+/** The biggest files anywhere in the last scan, or of one group; empty if there is none. */
+export async function loadBiggestFiles(only: Category | null): Promise<FileHit[]> {
   try {
-    return await invoke<FileHit[]>("biggest_files");
+    return await invoke<FileHit[]>("biggest_files", { only });
   } catch {
     return [];
   }

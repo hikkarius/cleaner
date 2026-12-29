@@ -1,6 +1,7 @@
 //! The window: it only passes requests to `cleaner_core` and sends answers back.
 
 use cleaner_core::AppInfo;
+use cleaner_core::categories::{Category, category_totals};
 use cleaner_core::classify::{below_drive, drive_of};
 use cleaner_core::clean::{
     Candidate, Checks, CleanupOffer, Outcome, Why, plan, recycle, summarize,
@@ -151,17 +152,21 @@ async fn start_scan(
     let started = Instant::now();
     let result = {
         let (root, progress) = (root.clone(), Arc::clone(&progress));
+        let base = below_drive(&root);
         // The hints on opening are read with the scan, so the folder view needs no second wait.
         tauri::async_runtime::spawn_blocking(move || {
-            scan_best(Path::new(&root), &progress).map(|found| (found, History::gather()))
+            scan_best(Path::new(&root), &progress).map(|found| {
+                let totals = category_totals(&found.0, &base);
+                (found, History::gather(), totals)
+            })
         })
         .await
     };
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
-        Ok(Ok(((tree, method), history))) => {
+        Ok(Ok(((tree, method), history, totals))) => {
             let (drive, base) = (drive_of(&root), below_drive(&root));
-            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method);
+            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method, totals);
             if let Ok(mut last) = scans.last.lock() {
                 *last = Some(Arc::new(LastScan {
                     tree,
@@ -232,12 +237,20 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 }
 
 /// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
-/// Errors: `no_scan`, `failed`.
+/// `only` keeps to one group of the overview. Errors: `no_scan`, `failed`.
 #[tauri::command]
-async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
+async fn biggest_files(
+    scans: State<'_, Scans>,
+    only: Option<Category>,
+) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
-        largest_files(&last.tree, &last.place(&last.base), LARGEST_FILES_LIMIT)
+        largest_files(
+            &last.tree,
+            &last.place(&last.base),
+            LARGEST_FILES_LIMIT,
+            only,
+        )
     })
     .await
     .map_err(|_| "failed".to_owned())

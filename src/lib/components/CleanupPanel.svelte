@@ -9,7 +9,6 @@
     groupState,
     initialSelection,
     leftByReason,
-    loadCleanup,
     onCleanupProgress,
     openRecycleBin,
     recycleItems,
@@ -17,22 +16,28 @@
     setItem,
     type CleanupGroup,
     type CleanupProgress,
+    type CleanupOffer,
     type NoOffer,
     type Outcome,
   } from "$lib/cleanup";
 
   let {
+    offer,
     onrescan,
+    oncleaned,
     working = $bindable(),
   }: {
+    /** What can be cleaned, or why not; undefined while it is being looked for. */
+    offer: CleanupOffer | NoOffer | null | undefined;
     onrescan: () => void;
+    /** Files have moved, so the offer is no longer true. */
+    oncleaned: () => void;
     /** Files are moving to the Recycle Bin now, so the rest of the window must wait. */
     working: boolean;
   } = $props();
 
-  let groups = $state<CleanupGroup[] | null>(null);
-  let generation = $state(0);
-  let noOffer = $state<NoOffer | null>(null);
+  let ready = $derived(offer && typeof offer === "object" ? offer : null);
+  let groups = $derived(ready?.groups ?? null);
   let failed = $state(false);
   let selected = $state(new Set<number>());
   let open = $state(new Set<string>());
@@ -43,14 +48,7 @@
   let dialog = $state<HTMLDialogElement | null>(null);
 
   $effect(() => {
-    loadCleanup().then((result) => {
-      const offer = typeof result === "object" ? result : null;
-      groups = offer?.groups ?? null;
-      generation = offer?.generation ?? 0;
-      noOffer = typeof result === "string" ? result : null;
-      failed = result === null;
-      selected = initialSelection(groups ?? []);
-    });
+    selected = initialSelection(groups ?? []);
   });
 
   /** How many names of each group the confirmation lists before "і ще". */
@@ -81,17 +79,19 @@
 
   async function confirm() {
     dialog?.close();
+    if (!ready) return;
     working = true;
     stopping = false;
     progress = null;
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onCleanupProgress((p) => (progress = p));
-      outcome = await recycleItems(generation, [...selected]);
+      outcome = await recycleItems(ready.generation, [...selected]);
     } finally {
       unlisten?.();
       failed = outcome === null;
       working = false;
+      oncleaned();
     }
   }
 
@@ -110,7 +110,7 @@
     <p class="big" role="status">{stopping ? "Зупиняю після цього файлу…" : "Переношу в Кошик…"}</p>
     <progress aria-label="Скільки перенесено" max={progress?.total ?? total.count} value={progress?.done ?? 0}></progress>
     <p>{(progress?.done ?? 0).toLocaleString("uk-UA")} з {(progress?.total ?? total.count).toLocaleString("uk-UA")}</p>
-    <button type="button" disabled={stopping} onclick={stop}>Зупинити</button>
+    <button type="button" class="btn" disabled={stopping} onclick={stop}>Зупинити</button>
   </div>
 {:else if outcome}
   <div class="done">
@@ -124,8 +124,8 @@
       </p>
     {/if}
     <div class="actions start">
-      <button type="button" class="primary" onclick={openBin}>Відкрити Кошик</button>
-      <button type="button" onclick={onrescan}>Сканувати ще раз</button>
+      <button type="button" class="btn primary" onclick={openBin}>Відкрити Кошик</button>
+      <button type="button" class="btn" onclick={onrescan}>Сканувати ще раз</button>
     </div>
     {#if binFailed}
       <p role="status">Windows не відкрила Кошик. Відкрий його значком на робочому столі.</p>
@@ -152,16 +152,16 @@
       </ul>
     {/if}
   </div>
-{:else if noOffer === "rescan"}
+{:else if offer === "rescan"}
   <p class="quiet" role="status">Диск уже прибирали після цього сканування. Проскануй його ще раз, щоб побачити нові розміри.</p>
-  <button type="button" class="primary" onclick={onrescan}>Сканувати ще раз</button>
-{:else if noOffer === "other_user"}
+  <button type="button" class="btn primary" onclick={onrescan}>Сканувати ще раз</button>
+{:else if offer === "other_user"}
   <p class="quiet" role="status">
     Програма зараз працює від імені іншого облікового запису, ніж той, у який увійшли в Windows (так буває, коли права
     адміністратора дав інший запис). Щоб не чіпати чужі файли й чужий Кошик, прибирання тут вимкнене. Відкрий програму
     без швидкого режиму або з запису, який має права адміністратора.
   </p>
-{:else if failed}
+{:else if failed || offer === null}
   <p class="quiet" role="status">Не вдалося. Проскануй диск ще раз і спробуй знову.</p>
 {:else if groups === null}
   <p class="quiet">Шукаю, що можна прибрати…</p>
@@ -171,7 +171,7 @@
   <p class="quiet">Програма прибирає лише те, що створюється знову або що ти сам позначиш. Усе йде в Кошик.</p>
   <ul class="groups">
     {#each groups as group (group.group)}
-      <li class="group">
+      <li class="group card">
         <div class="head">
           <label class="check">
             <input
@@ -222,7 +222,7 @@
   </ul>
   <div class="bar">
     <p>Вибрано: {total.count.toLocaleString("uk-UA")} на <strong>{formatBytes(total.bytes)}</strong></p>
-    <button type="button" class="primary" disabled={total.count === 0} onclick={() => dialog?.showModal()}>
+    <button type="button" class="btn primary" disabled={total.count === 0} onclick={() => dialog?.showModal()}>
       Прибрати…
     </button>
   </div>
@@ -257,17 +257,16 @@
     спершу віднови це.
   </p>
   <div class="actions">
-    <button type="button" onclick={() => dialog?.close()}>Скасувати</button>
-    <button type="button" class="primary" onclick={confirm}>Перемістити в Кошик</button>
+    <button type="button" class="btn" onclick={() => dialog?.close()}>Скасувати</button>
+    <button type="button" class="btn primary" onclick={confirm}>Перемістити в Кошик</button>
   </div>
 </dialog>
 
 <style>
-  .quiet,
   .what,
   .meta {
     margin: 0;
-    color: #9aa3b2;
+    color: var(--muted);
     font-size: 13px;
   }
 
@@ -284,8 +283,6 @@
 
   .group {
     padding: 12px 14px;
-    border-radius: 12px;
-    background: #1b1f27;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -306,7 +303,7 @@
     margin: 4px 0 0;
     padding: 0 0 0 12px;
     font-size: 0.85em;
-    color: #9aa3b2;
+    color: var(--muted);
   }
 
   .names li {
@@ -316,7 +313,7 @@
   }
 
   .note {
-    color: #9aa3b2;
+    color: var(--muted);
     font-size: 0.9em;
   }
 
@@ -336,7 +333,7 @@
   .check input {
     width: 20px;
     height: 20px;
-    accent-color: #2dd4bf;
+    accent-color: var(--accent);
     flex: none;
   }
 
@@ -368,7 +365,7 @@
     padding: 0;
     border: 0;
     background: none;
-    color: #2dd4bf;
+    color: var(--accent);
     font: inherit;
     cursor: pointer;
   }
@@ -378,38 +375,13 @@
     bottom: 0;
     padding: 12px 14px;
     border-radius: 12px;
-    background: #14201f;
-    border: 1px solid #1f3b38;
+    background: var(--hero);
+    border: 1px solid var(--hero-border);
   }
 
   .bar p,
-  .done p,
-  dialog p {
+  .done p {
     margin: 0;
-  }
-
-  button {
-    min-height: 44px;
-    padding: 0 18px;
-    border-radius: 10px;
-    border: 1px solid #2e3441;
-    background: #1e232d;
-    color: #e8eaf0;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  button.primary {
-    border: none;
-    background: #2dd4bf;
-    color: #0e1014;
-    font-weight: 600;
-  }
-
-  button:disabled {
-    background: #262b36;
-    color: #9aa3b2;
-    cursor: default;
   }
 
   .done {
@@ -432,12 +404,13 @@
   progress {
     width: 100%;
     height: 8px;
-    accent-color: #2dd4bf;
+    accent-color: var(--accent);
   }
 
   .actions.start {
     margin: 4px 0;
-    justify-content: flex-start;
+    display: flex;
+    gap: 10px;
   }
 
   .big {
@@ -445,32 +418,8 @@
     font-weight: 600;
   }
 
-  dialog {
-    max-width: 520px;
-    padding: 22px;
-    border: 1px solid #232833;
-    border-radius: 16px;
-    background: #171a21;
-    color: #e8eaf0;
-  }
-
-  dialog::backdrop {
-    background: rgba(0, 0, 0, 0.6);
-  }
-
-  dialog h2 {
-    margin: 0 0 12px;
-    font-size: 18px;
-  }
-
   .sum {
     margin: 12px 0 !important;
   }
 
-  .actions {
-    margin-top: 16px;
-    display: flex;
-    justify-content: flex-end;
-    gap: 10px;
-  }
 </style>

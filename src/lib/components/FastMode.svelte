@@ -1,10 +1,17 @@
 <script lang="ts">
   import { restartAsAdmin } from "$lib/fast-mode";
+  import Icon from "./Icon.svelte";
 
   let { enabled, busy }: { enabled: boolean; /** The program must not restart now. */ busy: boolean } = $props();
 
+  let dialog = $state<HTMLDialogElement | null>(null);
   let asking = $state(false);
   let message = $state("");
+
+  function ask() {
+    message = "";
+    dialog?.showModal();
+  }
 
   async function enable() {
     asking = true;
@@ -16,25 +23,24 @@
 </script>
 
 {#if enabled}
-  <p class="on">
-    <span class="dot" aria-hidden="true"></span>
-    Швидкий режим: цілий диск читаю з його таблиці файлів, разом із системними папками.
+  <p class="on" title="Цілий диск читається з його таблиці файлів, разом із системними папками.">
+    <Icon name="bolt" />Швидкий режим увімкнено
   </p>
 {:else}
-  <section class="offer" aria-label="Швидкий режим">
-    <div>
-      <h2>Швидкий режим</h2>
-      <p>
-        Читає таблицю файлів диска напряму: у рази швидше і бачить системні папки. Потрібні права
-        адміністратора, Windows спитає дозволу. Програма відкриється знову.
-      </p>
-      <!-- Always in the page, so a screen reader reads the text when it appears. -->
-      <p role="status" class="message">{message}</p>
+  <button type="button" class="item" disabled={busy} onclick={ask}><Icon name="bolt" />Швидкий режим</button>
+  <dialog bind:this={dialog} aria-labelledby="fast-title">
+    <h2 id="fast-title">Увімкнути швидкий режим?</h2>
+    <p>Диск сканується в рази швидше, і видно системні папки.</p>
+    <p>Потрібні права адміністратора: Windows спитає дозволу, і програма відкриється знову.</p>
+    <!-- Always in the page, so a screen reader reads the text when it appears. -->
+    <p role="status" class="message">{message}</p>
+    <div class="actions">
+      <button type="button" class="btn" disabled={asking} onclick={() => dialog?.close()}>Не зараз</button>
+      <button type="button" class="btn primary" disabled={asking} onclick={enable}>
+        {asking ? "Чекаю на Windows…" : "Увімкнути"}
+      </button>
     </div>
-    <button type="button" disabled={asking || busy} onclick={enable}>
-      {asking ? "Чекаю на Windows…" : "Увімкнути"}
-    </button>
-  </section>
+  </dialog>
 {/if}
 
 <style>
@@ -42,69 +48,18 @@
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
-    color: #9aa3b2;
-  }
-
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #2dd4bf;
-    flex: none;
-  }
-
-  .offer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px 20px;
-    padding: 14px 18px;
-    border-radius: 16px;
-    background: #14201f;
-    border: 1px solid #1f3b38;
-  }
-
-  .offer div {
-    flex: 1 1 360px;
-  }
-
-  h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
-    font-weight: 600;
-  }
-
-  p {
-    margin: 0;
-    color: #9aa3b2;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 12px;
+    color: var(--safe);
+    font-size: 13px;
   }
 
   .message {
-    margin-top: 6px;
-    color: #fbbf5a;
+    color: var(--warn);
   }
 
   .message:empty {
     display: none;
-  }
-
-  button {
-    min-height: 44px;
-    padding: 0 18px;
-    border-radius: 10px;
-    border: none;
-    background: #2dd4bf;
-    color: #0e1014;
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  button:disabled {
-    background: #262b36;
-    color: #9aa3b2;
-    cursor: default;
   }
 </style>

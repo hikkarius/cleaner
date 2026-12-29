@@ -36,7 +36,7 @@
   {#if listing.entries.length === 0}
     <p class="quiet">Папка порожня.</p>
   {/if}
-  <ul class="rows">
+  <ul class="rows card">
     {#each listing.entries as entry (entry.name)}
       <li>
         <span class="bar" style:width="{biggest > 0 ? (entry.bytes / biggest) * 100 : 0}%"></span>
@@ -77,16 +77,10 @@
 {/if}
 
 <style>
-  .quiet {
-    margin: 0;
-    color: #9aa3b2;
-    font-size: 13px;
-  }
-
   .rows {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 8px;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -101,7 +95,7 @@
   .bar {
     position: absolute;
     inset: 0 auto 0 0;
-    background: #1f4e52;
+    background: var(--fill);
   }
 
   .row {
@@ -116,7 +110,7 @@
     padding: 0 12px;
     border: 0;
     background: transparent;
-    color: #e8eaf0;
+    color: var(--text);
     font: inherit;
     text-align: left;
   }
@@ -126,7 +120,7 @@
   }
 
   button.row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--hover);
   }
 
   .text {
@@ -145,12 +139,12 @@
   }
 
   .what {
-    color: #9aa3b2;
+    color: var(--muted);
     font-size: 12px;
   }
 
   .meta {
-    color: #9aa3b2;
+    color: var(--muted);
     font-size: 13px;
   }
 
