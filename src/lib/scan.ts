@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Category, CategoryTotal } from "./categories";
 import type { Class } from "./classes";
+import { formatBytes } from "./format";
 import type { Opened } from "./opened";
 
 export type ScanProgress = { files: number; folders: number; bytes: number; skipped: number };
@@ -9,6 +10,8 @@ export type ScanProgress = { files: number; folders: number; bytes: number; skip
 export type ScanSummary = {
   root: string;
   bytes: number;
+  /** Files kept only in the cloud: they take no space here. */
+  in_cloud: number;
   file_count: number;
   folder_count: number;
   skipped: number;
@@ -22,6 +25,8 @@ export type ScanSummary = {
 type Entry = {
   name: string;
   bytes: number;
+  /** What is only in the cloud, on top of `bytes`. */
+  in_cloud: number;
   is_folder: boolean;
   file_count: number;
   modified: number | null;
@@ -90,6 +95,13 @@ export async function loadBiggestFiles(only: Category | null): Promise<FileHit[]
   } catch {
     return [];
   }
+}
+
+/** Says how much of a file or folder is only in OneDrive or the like; empty when nothing is. */
+export function cloudNote(entry: { bytes: number; in_cloud: number }): string {
+  if (entry.in_cloud <= 0) return "";
+  const size = formatBytes(entry.in_cloud);
+  return entry.bytes > 0 ? `ще ${size} лише в хмарі` : `лише в хмарі: ${size}`;
 }
 
 /** "C:\Users\Artur" from the drive root and folder names. */

@@ -77,6 +77,11 @@
     {/each}
   </ul>
 {/if}
+{#if summary.in_cloud > 0}
+  <p class="quiet">
+    Ще {formatBytes(summary.in_cloud)} лежить лише в хмарі, наприклад в OneDrive. Місця на диску це не займає, тож у сумах його немає.
+  </p>
+{/if}
 {#if unseen >= WORTH_SAYING}
   <p class="quiet">
     Ще {formatBytes(unseen)} зайнято тим, чого програма не побачила: здебільшого це системні папки.{summary.method === "walk"

@@ -67,7 +67,10 @@ struct Record {
     parent: u64,
     name: String,
     is_folder: bool,
+    /// What it takes on this disk.
     bytes: u64,
+    /// What of it is only in the cloud.
+    in_cloud: u64,
     modified: Option<u64>,
     accessed: Option<u64>,
 }
@@ -98,6 +101,7 @@ fn build_folder(
     let mut folder = FolderNode {
         name,
         bytes: 0,
+        in_cloud: 0,
         file_count: 0,
         folder_count: 0,
         unreadable: false,
@@ -111,15 +115,18 @@ fn build_folder(
         if record.is_folder {
             let sub = build_folder(record.id, record.name, children, slots);
             folder.bytes += sub.bytes;
+            folder.in_cloud += sub.in_cloud;
             folder.file_count += sub.file_count;
             folder.folder_count += 1 + sub.folder_count;
             folder.folders.push(sub);
         } else {
             folder.bytes += record.bytes;
+            folder.in_cloud += record.in_cloud;
             folder.file_count += 1;
             folder.files.push(FileNode {
                 name: record.name,
                 bytes: record.bytes,
+                in_cloud: record.in_cloud,
                 modified: record.modified,
                 accessed: record.accessed,
             });
@@ -132,9 +139,9 @@ fn build_folder(
 #[cfg(windows)]
 mod mft {
     use super::Record;
-    use super::points_elsewhere;
-    use crate::scan::ScanProgress;
-    use ntfs_reader::{MftScan, NtfsAttributeType, NtfsFile, Volume};
+    use super::{kept_in_cloud, points_elsewhere};
+    use crate::scan::{ScanProgress, split_cloud};
+    use ntfs_reader::{ExtentLocation, MftScan, NtfsAttributeType, NtfsFile, Volume};
 
     /// The table's number for the drive's top folder.
     pub(super) const ROOT_RECORD: u64 = ntfs_reader::ROOT_RECORD;
@@ -162,18 +169,24 @@ mod mft {
                 let Some(name) = file.hard_links().next() else {
                     continue;
                 };
-                if is_link(&file) {
+                let tag = reparse_tag(&file);
+                if tag.is_some_and(points_elsewhere) {
                     continue;
                 }
                 let is_folder = file.is_directory();
-                let bytes = if is_folder {
+                let times = file.standard_information();
+                let size = if is_folder {
                     0
                 } else {
                     file.data_streams()
                         .find(|stream| stream.name.is_none())
                         .map_or(0, |stream| stream.size)
                 };
-                let times = file.standard_information();
+                let marks = times.as_ref().map_or(0, |info| info.file_attributes());
+                let on_disk = (!is_folder && kept_in_cloud(tag, marks))
+                    .then(|| on_disk(&file))
+                    .flatten();
+                let (bytes, in_cloud) = split_cloud(size, on_disk);
                 let modified = times
                     .as_ref()
                     .and_then(|info| u64::try_from(info.modified().unix_timestamp()).ok());
@@ -191,6 +204,7 @@ mod mft {
                     name: name.to_os_string().to_string_lossy().into_owned(),
                     is_folder,
                     bytes,
+                    in_cloud,
                     modified,
                     accessed,
                 });
@@ -199,15 +213,29 @@ mod mft {
         Ok(records)
     }
 
-    /// Whether the file is a junction, a symbolic link or a mount point. Its reparse data starts with
-    /// the tag. That data sits inside the record unless it is unusually long; then the tag is not read
-    /// and the entry is kept, as an ordinary one.
-    fn is_link(file: &NtfsFile) -> bool {
+    /// The tag that says what a junction, a symbolic link, a cloud file and the like is. The reparse
+    /// data starts with it. That data sits inside the record unless it is unusually long; then the tag
+    /// is not read and the entry is kept, as an ordinary one.
+    fn reparse_tag(file: &NtfsFile) -> Option<u32> {
         file.attributes()
             .find(|attribute| attribute.attribute_type() == Some(NtfsAttributeType::ReparsePoint))
             .and_then(|attribute| attribute.resident())
             .and_then(|data| data.first_chunk::<4>())
-            .is_some_and(|tag| points_elsewhere(u32::from_le_bytes(*tag)))
+            .map(|tag| u32::from_le_bytes(*tag))
+    }
+
+    /// How much of the file's contents is on this disk; the parts still in the cloud have no place
+    /// there. Reads only the table, never the file, so nothing is downloaded.
+    fn on_disk(file: &NtfsFile) -> Option<u64> {
+        let stream = file.open_stream(None).ok()?;
+        Some(
+            stream
+                .extents()
+                .iter()
+                .filter(|extent| extent.location != ExtentLocation::Sparse)
+                .map(|extent| extent.length)
+                .sum(),
+        )
     }
 }
 
@@ -217,6 +245,15 @@ mod mft {
 #[cfg(any(windows, test))]
 fn points_elsewhere(tag: u32) -> bool {
     tag & 0x2000_0000 != 0
+}
+
+/// Whether a file may be only partly on this disk: one that OneDrive or a like program manages (the
+/// tag's fourth hex digit from the end differs between them), or one Windows marks as offline.
+#[cfg(any(windows, test))]
+fn kept_in_cloud(tag: Option<u32>, attributes: u32) -> bool {
+    const CLOUD: u32 = 0x9000_001A;
+    const OFFLINE: u32 = 0x1000;
+    tag.is_some_and(|tag| tag & 0xFFFF_0FFF == CLOUD) || attributes & OFFLINE != 0
 }
 
 #[cfg(test)]
@@ -231,6 +268,7 @@ mod tests {
             name: name.to_owned(),
             is_folder,
             bytes,
+            in_cloud: 0,
             modified: Some(1_700_000_000 + id),
             accessed: None,
         }
@@ -261,6 +299,27 @@ mod tests {
         assert_eq!((old.bytes, old.file_count), (7, 1));
         assert_eq!(old.files[0].modified, Some(1_700_000_040));
         assert!(!tree.unreadable);
+    }
+
+    #[test]
+    fn adds_up_what_is_only_in_the_cloud() {
+        let mut records = sample();
+        let mut film = record(43, 31, "film.mp4", false, 0);
+        film.in_cloud = 5_000;
+        records.push(film);
+        let tree = build_tree(5, "C:\\".into(), records);
+        assert_eq!((tree.bytes, tree.in_cloud), (110, 5_000));
+        let docs = find_folder(&tree, &["docs".into()]).expect("docs");
+        assert_eq!((docs.bytes, docs.in_cloud), (10, 5_000));
+    }
+
+    #[test]
+    fn knows_files_kept_in_the_cloud() {
+        assert!(kept_in_cloud(Some(0x9000_001A), 0));
+        assert!(kept_in_cloud(Some(0x9000_601A), 0)); // OneDrive's own number
+        assert!(kept_in_cloud(None, 0x1000));
+        assert!(!kept_in_cloud(Some(0x8000_0017), 0x20)); // compressed by Windows
+        assert!(!kept_in_cloud(None, 0x20));
     }
 
     #[test]

@@ -111,6 +111,7 @@ mod tests {
         FolderNode {
             name: name.to_owned(),
             bytes: 0,
+            in_cloud: 0,
             file_count: 0,
             folder_count: 0,
             unreadable: false,
@@ -119,6 +120,7 @@ mod tests {
                 .map(|(name, bytes)| FileNode {
                     name: (*name).to_owned(),
                     bytes: *bytes,
+                    in_cloud: 0,
                     modified: None,
                     accessed: None,
                 })

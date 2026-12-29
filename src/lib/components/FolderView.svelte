@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
-  import { joinPath, loadEntries, type Listing } from "$lib/scan";
+  import { cloudNote, joinPath, loadEntries, type Listing } from "$lib/scan";
   import { folderOpenedLine, openedLine } from "$lib/opened";
   import Breadcrumbs from "./Breadcrumbs.svelte";
   import SafetyMark from "./SafetyMark.svelte";
@@ -51,7 +51,7 @@
           <button type="button" class="row" onclick={() => open(entry.name)}>
             <span class="text"><span class="name">Папка · {entry.name}</span><span class="what">{entry.class.what}</span></span>
             <span class="meta">
-              файлів: {entry.file_count.toLocaleString("uk-UA")}{entry.opened ? ` · ${folderOpenedLine(entry.opened, now)}` : ""}
+              файлів: {entry.file_count.toLocaleString("uk-UA")}{entry.opened ? ` · ${folderOpenedLine(entry.opened, now)}` : ""}{entry.in_cloud > 0 ? ` · ${cloudNote(entry)}` : ""}
             </span>
             <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
@@ -59,7 +59,7 @@
         {:else}
           <div class="row">
             <span class="text"><span class="name">{entry.name}</span><span class="what">{entry.class.what}</span></span>
-            <span class="meta">{openedLine(entry.opened, entry.modified, now)}</span>
+            <span class="meta">{[cloudNote(entry), openedLine(entry.opened, entry.modified, now)].filter(Boolean).join(" · ")}</span>
             <SafetyMark of={entry.class} />
             <span class="size">{formatBytes(entry.bytes)}</span>
           </div>
