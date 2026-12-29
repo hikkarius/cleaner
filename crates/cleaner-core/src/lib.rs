@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 pub mod categories;
+pub mod changes;
 pub mod classify;
 pub mod clean;
 pub mod crowded;

@@ -122,3 +122,14 @@ test("folders with thousands of small files are listed and open", async ({ windo
   await window.getByRole("button", { name: "Дії: Іконки" }).click();
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик" })).toBeEnabled();
 });
+
+test("what grew since an earlier scan is on the first screen and opens", async ({ window }) => {
+  const card = window.getByRole("region", { name: "стало на 11,4 ГБ більше" });
+  await expect(card.getByRole("listitem")).toHaveCount(3);
+  await expect(card.getByRole("button", { name: "Backup" })).toBeDisabled();
+  await card.getByRole("button", { name: "Усі зміни (4)" }).click();
+  await expect(card).toContainText("Counter-Strike 2");
+  await card.getByRole("button", { name: "Videos" }).click();
+  await expect(window.getByRole("heading", { name: "Карта диска" })).toBeVisible();
+  expect((await callsOf(window, "folder_entries")).at(-1)?.[1]).toEqual({ path: ["Users", "a", "Videos"] });
+});
