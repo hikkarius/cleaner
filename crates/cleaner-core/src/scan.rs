@@ -384,7 +384,7 @@ pub struct Place<'a> {
 
 impl Place<'_> {
     /// The full Windows path of `name` inside this place, after `more` folders.
-    fn full_path(&self, more: &[String], name: &str) -> String {
+    pub(crate) fn full_path(&self, more: &[String], name: &str) -> String {
         let mut path = self.drive.to_owned();
         for part in self
             .below

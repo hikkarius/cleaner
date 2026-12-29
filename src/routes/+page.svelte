@@ -4,6 +4,7 @@
   import type { Category } from "$lib/categories";
   import { loadCleanup, type CleanupOffer, type NoOffer } from "$lib/cleanup";
   import { driveLetter, driveName, loadDrives, type Drive } from "$lib/drives";
+  import { DuplicateSearch } from "$lib/duplicates.svelte";
   import { loadFastMode } from "$lib/fast-mode";
   import { formatBytes } from "$lib/format";
   import { findUpdate, installUpdate, rememberTry, triedBefore } from "$lib/update";
@@ -12,6 +13,7 @@
     cancelScan,
     failureMessage,
     formatDuration,
+    joinPath,
     onScanProgress,
     startScan,
     type ScanProgress,
@@ -21,6 +23,7 @@
   import CleanupPanel from "$lib/components/CleanupPanel.svelte";
   import DiskMap from "$lib/components/DiskMap.svelte";
   import DriveBar from "$lib/components/DriveBar.svelte";
+  import DuplicatesPanel from "$lib/components/DuplicatesPanel.svelte";
   import FolderView from "$lib/components/FolderView.svelte";
   import HistoryPanel from "$lib/components/HistoryPanel.svelte";
   import ItemMenu from "$lib/components/ItemMenu.svelte";
@@ -33,6 +36,7 @@
     map: "Карта диска",
     files: "Найбільші файли на",
     clean: "Що можна прибрати з",
+    twins: "Однакові файли на",
     history: "Історія прибирань",
   };
 
@@ -65,6 +69,8 @@
   /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
   let removed = $state(0);
   let moved = $state(0);
+  /** Kept here, so the search goes on while the person looks at another screen. */
+  const twins = new DuplicateSearch();
   /** The drive to scan as soon as the running scan stops. */
   let next: string | null = null;
 
@@ -94,6 +100,7 @@
     category = null;
     removed = 0;
     moved = 0;
+    twins.reset();
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onScanProgress((p) => (progress = p));
@@ -127,6 +134,15 @@
   function show(wanted: View) {
     category = null;
     view = wanted;
+  }
+
+  /** Things went to the Recycle Bin, and `remaining` is what the disk holds now. */
+  function afterMove(bytes: number, remaining: Partial<ScanSummary>) {
+    if (summary) summary = { ...summary, ...remaining };
+    removed += 1;
+    moved += bytes;
+    // A drive already cleaned keeps its note to scan again.
+    if (offer !== "rescan") void loadOffer();
   }
 
   async function update(version: string) {
@@ -227,6 +243,13 @@
             view = "map";
           }}
         />
+      {:else if view === "twins"}
+        <DuplicatesPanel
+          search={twins}
+          onmenu={(target, at) => menu?.open(target, at)}
+          onmoved={afterMove}
+          bind:working={cleaning}
+        />
       {:else}
         <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
       {/if}
@@ -235,11 +258,8 @@
       bind:this={menu}
       {root}
       onremoved={(target, remaining) => {
-        if (summary) summary = { ...summary, ...remaining };
-        removed += 1;
-        moved += target.bytes;
-        // A drive already cleaned keeps its note to scan again.
-        if (offer !== "rescan") void loadOffer();
+        twins.drop([joinPath(root, [...target.folders, target.name])]);
+        afterMove(target.bytes, remaining);
       }}
     />
   </main>

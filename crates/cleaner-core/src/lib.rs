@@ -7,6 +7,7 @@ pub mod categories;
 pub mod classify;
 pub mod clean;
 pub mod drives;
+pub mod duplicates;
 pub mod elevation;
 pub mod fast_scan;
 pub mod history;

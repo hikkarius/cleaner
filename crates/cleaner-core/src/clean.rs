@@ -367,6 +367,8 @@ pub enum Why {
     Link,
     /// The rules do not allow it.
     NotAllowed,
+    /// No other copy of the file would stay.
+    LastCopy,
 }
 
 impl Why {
@@ -379,6 +381,7 @@ impl Why {
             Why::TooMany => "too_many",
             Why::Link => "link",
             Why::NotAllowed => "not_allowed",
+            Why::LastCopy => "last_copy",
         }
     }
 }
@@ -387,7 +390,8 @@ impl Why {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Left {
     pub path: String,
-    pub group: Group,
+    /// Its group on the "can be cleaned" screen; none for a copy of a file.
+    pub group: Option<Group>,
     pub bytes: u64,
     pub why: Why,
 }
@@ -470,7 +474,7 @@ fn recycle_at(
             }
             Err(why) => outcome.left.push(Left {
                 path: candidate.path.clone(),
-                group: candidate.group,
+                group: Some(candidate.group),
                 bytes: candidate.bytes,
                 why,
             }),
@@ -579,7 +583,7 @@ fn changed(meta: &std::fs::Metadata) -> Option<u64> {
 
 /// Whether `meta` is of a link or any other reparse point (junction, mount point, cloud
 /// placeholder, app alias): something that may stand for a thing elsewhere.
-fn is_link(meta: &std::fs::Metadata) -> bool {
+pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -1035,7 +1039,7 @@ mod tests {
     #[test]
     fn a_reason_has_the_same_name_everywhere() {
         use Why::*;
-        for why in [Changed, Busy, NoRoom, TooMany, Link, NotAllowed] {
+        for why in [Changed, Busy, NoRoom, TooMany, Link, NotAllowed, LastCopy] {
             let json = serde_json::to_value(why).expect("serializes");
             assert_eq!(json, why.code());
         }
