@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { CATEGORIES, type Category } from "$lib/categories";
-  import { formatBytes } from "$lib/format";
-  import { joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
-  import { openedLine } from "$lib/opened";
-  import type { At, Target } from "$lib/pick";
+  import { CATEGORIES, type Category } from "#lib/categories.ts";
+  import { formatBytes } from "#lib/format.ts";
+  import { joinPath, loadBiggestFiles, type FileHit } from "#lib/scan.ts";
+  import { openedLine } from "#lib/opened.ts";
+  import type { At, Target } from "#lib/pick.ts";
   import MoreButton from "./MoreButton.svelte";
   import SafetyMark from "./SafetyMark.svelte";
 

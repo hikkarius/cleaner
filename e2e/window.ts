@@ -1,0 +1,182 @@
+import { test as base, expect, type Page } from "@playwright/test";
+
+const GB = 1024 ** 3;
+const DAY = 86_400;
+/** 29 December 2026; the page's own clock is set to it. */
+const NOW = 1_798_531_200;
+
+const kind = (kind: string, safety: string, what: string) => ({ kind, safety, what });
+const VIDEO = kind("video", "review", "Відео.");
+const SYSTEM = kind("system", "keep", "Частина Windows.");
+const ARCHIVE = kind("archives", "review", "Архів.");
+
+const entry = (name: string, gb: number, is_folder: boolean, cls: object, refusal: string | null = null) => ({
+  name,
+  bytes: gb * GB,
+  is_folder,
+  file_count: is_folder ? 1234 : 0,
+  modified: NOW - 100 * DAY,
+  unreadable: false,
+  class: cls,
+  opened: null,
+  in_cloud: 0,
+  refusal,
+});
+
+const twin = (path: string, keep: boolean) => ({
+  path,
+  folders: path.split("\\").slice(1, -1),
+  name: path.split("\\").at(-1),
+  modified: NOW - 50 * DAY,
+  opened: null,
+  keep,
+});
+
+export const FILM = String.raw`C:\Users\a\Videos\Стрім.mp4`;
+export const SPARE = String.raw`C:\Users\a\Downloads\Стрім (1).mp4`;
+
+const item = (id: number, group: string, path: string, gb: number) => ({
+  id,
+  group,
+  path,
+  is_folder: true,
+  bytes: gb * GB,
+  newest: NOW - 30 * DAY,
+});
+
+const categories = [
+  ["games", 128],
+  ["video", 96],
+  ["windows", 46],
+  ["archives", 12],
+].map(([category, gb]) => ({ category, bytes: Number(gb) * GB, files: 1000 }));
+
+/** What the Rust side answers to each command. */
+const ANSWERS: Record<string, unknown> = {
+  app_info: { name: "Чистильник", version: "1.0.0" },
+  fast_mode: false,
+  list_drives: [
+    {
+      root: "C:\\",
+      label: "",
+      kind: "fixed",
+      file_system: "NTFS",
+      total_bytes: 476 * GB,
+      free_bytes: 31 * GB,
+      used_bytes: 445 * GB,
+    },
+  ],
+  start_scan: {
+    root: "C:\\",
+    bytes: 432 * GB,
+    in_cloud: 0,
+    file_count: 812_345,
+    folder_count: 140_221,
+    skipped: 12,
+    elapsed_ms: 4000,
+    method: "walk",
+    categories,
+  },
+  folder_entries: {
+    bytes: 432 * GB,
+    hidden_count: 0,
+    hidden_bytes: 0,
+    entries: [
+      entry("Backup", 20, true, ARCHIVE),
+      entry("Windows", 46, true, SYSTEM, "protected"),
+      entry("Дуже довга назва папки, яка не вміщається в один рядок і має бути обрізана без зламаного вигляду", 9, true, ARCHIVE),
+    ],
+  },
+  biggest_files: [
+    {
+      folders: ["Users", "a", "Videos"],
+      name: "Стрім.mp4",
+      bytes: 9 * GB,
+      modified: NOW - 100 * DAY,
+      class: VIDEO,
+      opened: null,
+      refusal: null,
+    },
+  ],
+  cleanup_plan: {
+    generation: 1,
+    groups: [
+      {
+        group: "temp",
+        title: "Тимчасові файли",
+        what: "Їх лишають програми під час роботи.",
+        on_by_default: true,
+        bytes: 9 * GB,
+        ids: [0],
+        items: [item(0, "temp", String.raw`C:\Users\a\AppData\Local\Temp\x`, 9)],
+      },
+      {
+        group: "installers",
+        title: "Старі інсталятори",
+        what: "Познач сам, що вже не потрібно.",
+        on_by_default: false,
+        bytes: 2 * GB,
+        ids: [1],
+        items: [item(1, "installers", String.raw`C:\Users\a\Downloads\setup.exe`, 2)],
+      },
+    ],
+  },
+  recycle_items: { recycled: 1, recycled_bytes: 9 * GB, not_reached: 0, left: [] },
+  recycle_entry: { bytes: 412 * GB, in_cloud: 0, file_count: 812_000, folder_count: 140_000, categories },
+  find_duplicates: {
+    spare_bytes: 9 * GB,
+    hidden_groups: 0,
+    groups: [{ bytes: 9 * GB, files: [twin(SPARE, false), twin(FILM, true)] }],
+  },
+  recycle_duplicates: {
+    outcome: { recycled: 1, recycled_bytes: 9 * GB, not_reached: 0, left: [] },
+    remaining: { bytes: 423 * GB },
+  },
+  past_cleanups: {
+    bytes: 14 * GB,
+    times: 1,
+    records: [
+      { at: NOW - 600, count: 1243, bytes: 14 * GB, biggest: [{ path: String.raw`C:\Backup`, bytes: 8 * GB }] },
+    ],
+  },
+  show_in_explorer: true,
+  open_recycle_bin: true,
+};
+
+type Call = [command: string, args: Record<string, unknown>];
+
+/** The calls to the Rust side so far whose command is `command`. */
+export const callsOf = (page: Page, command: string) =>
+  page.evaluate((c) => (window as unknown as { calls: Call[] }).calls.filter(([name]) => name === c), command);
+
+/** A page where the program has started and scanned the disk; any error on it fails the test. */
+export const test = base.extend<{ window: Page }>({
+  window: async ({ page }, use) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.clock.setFixedTime(NOW * 1000);
+    await page.addInitScript((answers) => {
+      const calls: Call[] = [];
+      let last = 0;
+      Object.assign(window, {
+        calls,
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+        __TAURI_INTERNALS__: {
+          metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+          transformCallback: () => ++last,
+          unregisterCallback() {},
+          invoke: async (command: string, args: Record<string, unknown>) => {
+            calls.push([command, args]);
+            return answers[command] ?? null;
+          },
+        },
+      });
+    }, ANSWERS);
+    await page.goto("/");
+    await expect(page.getByText("Відео").first()).toBeVisible();
+    await use(page);
+    expect(errors).toEqual([]);
+  },
+});
+
+export { expect };

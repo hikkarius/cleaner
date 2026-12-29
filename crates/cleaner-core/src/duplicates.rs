@@ -3,7 +3,7 @@
 //! Works on the last scan: files of the same size are compared by a hash of their beginning, and only
 //! those that still match are read whole. Only the person's kinds of files count (video, photos,
 //! documents, music, archives, installers), and only where [`crate::pick`] lets them be picked:
-//! programs keep equal files on purpose. Nothing is chosen for the person, and [`recycle_copies`]
+//! programs keep equal files on purpose, and so do code projects. Nothing is chosen for the person, and [`recycle_copies`]
 //! never lets the last copy go.
 
 use crate::classify::{Kind, classify};
@@ -156,8 +156,17 @@ fn find_at(
     })
 }
 
-/// Every file big enough and wholly on this disk, by size: reading one that is in the cloud would
-/// download it.
+/// Whether a program is being made in the folder: Git keeps its own there. Such a program looks for its
+/// files where it put them, equal or not. The person's own main folder does not count: some people keep
+/// their settings in Git.
+fn is_code_project(folder: &FolderNode, path: &str, base: &Place) -> bool {
+    let of_git = folder.folders.iter().any(|f| f.name == ".git")
+        || folder.files.iter().any(|f| f.name == ".git");
+    of_git && !base.profile.is_some_and(|p| p.eq_ignore_ascii_case(path))
+}
+
+/// Every file big enough and wholly on this disk, by size, code projects left out: reading one that is
+/// in the cloud would download it.
 fn collect(
     folder: &FolderNode,
     base: &Place,
@@ -178,6 +187,9 @@ fn collect(
         }
     }
     for sub in &folder.folders {
+        if is_code_project(sub, &base.full_path(folders, &sub.name), base) {
+            continue;
+        }
         folders.push(sub.name.clone());
         collect(sub, base, folders, by_size);
         folders.pop();
@@ -524,6 +536,27 @@ mod tests {
         assert_eq!((found.spare_bytes, found.hidden_groups), (2 * MB as u64, 0));
         let (done, total) = search.progress();
         assert_eq!((done, total), (8 * MB as u64, 8 * MB as u64));
+    }
+
+    #[test]
+    fn a_program_in_the_making_keeps_its_files() {
+        let fake = Fake::new();
+        let film = vec![1; MB];
+        // A clone has a `.git` folder, a second working copy of it a `.git` file.
+        fake.make(r"D:\studio\.git\HEAD", b"x");
+        fake.make(r"D:\studio-2\.git", b"x");
+        fake.make(r"D:\studio\data\clip\source.mp4", &film);
+        fake.make(r"D:\studio-2\data\source.mp4", &film);
+        fake.make(r"D:\Films\a.mp4", &film);
+        let found = fake.find(&Search::default()).expect("not stopped");
+        assert!(found.groups.is_empty(), "{found:?}");
+
+        fake.make(r"D:\Films\b.mp4", &film);
+        let found = fake.find(&Search::default()).expect("not stopped");
+        assert_eq!(
+            paths(&found.groups[0]),
+            [r"D:\Films\a.mp4", r"D:\Films\b.mp4"]
+        );
     }
 
     #[test]

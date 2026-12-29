@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { SAFETY_LABELS, type Class } from "$lib/classes";
+  import { SAFETY_LABELS, type Class } from "#lib/classes.ts";
 
   let { of }: { of: Class } = $props();
 </script>

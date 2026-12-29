@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { At } from "$lib/pick";
+  import type { At } from "#lib/pick.ts";
   import Icon from "./Icon.svelte";
 
   let { name, onopen }: { /** What the menu is about. */ name: string; onopen: (at: At) => void } = $props();

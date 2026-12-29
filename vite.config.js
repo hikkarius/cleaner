@@ -1,11 +1,14 @@
 import { defineConfig } from "vite";
+import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [sveltekit()],
+  // Tauri has no Node.js server, so the app is a single page with a fallback to index.html.
+  // See https://v2.tauri.app/start/frontend/sveltekit/
+  plugins: [sveltekit({ adapter: adapter({ fallback: "index.html" }) })],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

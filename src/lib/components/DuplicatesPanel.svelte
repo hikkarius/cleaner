@@ -6,14 +6,14 @@
     openRecycleBin,
     type CleanupProgress,
     type Outcome,
-  } from "$lib/cleanup";
+  } from "#lib/cleanup.ts";
   import { invoke } from "@tauri-apps/api/core";
-  import { chosenCopies, isLast, spareCopies, type Twin, type Twins } from "$lib/duplicates";
-  import type { DuplicateSearch } from "$lib/duplicates.svelte";
-  import { count, formatBytes } from "$lib/format";
-  import { openedLine } from "$lib/opened";
-  import type { At, Target } from "$lib/pick";
-  import type { ScanSummary } from "$lib/scan";
+  import { chosenCopies, isLast, spareCopies, type Twin, type Twins } from "#lib/duplicates.ts";
+  import type { DuplicateSearch } from "#lib/duplicates.svelte.ts";
+  import { count, formatBytes } from "#lib/format.ts";
+  import { openedLine } from "#lib/opened.ts";
+  import type { At, Target } from "#lib/pick.ts";
+  import type { ScanSummary } from "#lib/scan.ts";
   import MoreButton from "./MoreButton.svelte";
 
   let {
@@ -116,7 +116,7 @@
     <section class="intro card">
       <p>
         Програма знайде відео, фото, документи, музику й архіви, які лежать у кількох місцях. Порівнює вміст, а не назви, від 1 МБ.
-        Файли OneDrive й програм не чіпає.
+        Файли OneDrive, програм і папок із кодом (Git) не чіпає.
       </p>
       {#if search.failed}<p role="status">Пошук не вдався. Спробуй ще раз.</p>{/if}
       <button type="button" class="btn primary start" onclick={() => search.start()}>Шукати однакові файли</button>

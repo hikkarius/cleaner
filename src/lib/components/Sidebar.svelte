@@ -3,8 +3,8 @@
 </script>
 
 <script lang="ts">
-  import { openRecycleBin } from "$lib/cleanup";
-  import { chooseTheme, savedTheme } from "$lib/theme";
+  import { openRecycleBin } from "#lib/cleanup.ts";
+  import { chooseTheme, savedTheme } from "#lib/theme.ts";
   import FastMode from "./FastMode.svelte";
   import Icon from "./Icon.svelte";
 

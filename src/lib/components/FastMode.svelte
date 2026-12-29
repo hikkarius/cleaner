@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { restartAsAdmin } from "$lib/fast-mode";
+  import { restartAsAdmin } from "#lib/fast-mode.ts";
   import Icon from "./Icon.svelte";
 
   let { enabled, busy }: { enabled: boolean; /** The program must not restart now. */ busy: boolean } = $props();
