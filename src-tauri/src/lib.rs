@@ -342,17 +342,18 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 }
 
 /// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
-/// `only` keeps to one group of the overview. Errors: `no_scan`, `failed`.
+/// `only` keeps to one group of the overview, `named` to names with these words. Errors: `no_scan`, `failed`.
 #[tauri::command]
 async fn biggest_files(
     scans: State<'_, Scans>,
     only: Option<Category>,
+    named: String,
 ) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
-        Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only))
+        Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named))
     })
     .await
     .map_err(|_| "failed".to_owned())?

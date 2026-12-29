@@ -513,18 +513,24 @@ pub struct FileHit {
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
 /// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
 /// `base` says where the tree lies, for telling what each file is and when it was opened. With
-/// `only`, files of other groups are passed over.
+/// `only`, files of other groups are passed over; with `named`, those without all its words in their name.
 pub fn largest_files(
     tree: &FolderNode,
     base: &Place,
     limit: usize,
     only: Option<Category>,
+    named: &str,
 ) -> Vec<FileHit> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
     /// Size first, so the heap orders by it; then folders, name and change time.
     type Candidate = (u64, Vec<String>, String, Option<u64>, Option<u64>);
+    let words: Vec<String> = named.split_whitespace().map(str::to_lowercase).collect();
+    let has_words = |name: &str| {
+        let name = name.to_lowercase();
+        words.iter().all(|word| name.contains(word))
+    };
     // A min-heap of the best `limit` files seen so far, keyed by size.
     let mut best: BinaryHeap<Reverse<Candidate>> = BinaryHeap::new();
     let mut stack: Vec<(&FolderNode, Vec<String>)> = vec![(tree, Vec::new())];
@@ -545,6 +551,7 @@ pub fn largest_files(
         for file in &folder.files {
             let smallest = best.peek().map(|Reverse((bytes, ..))| *bytes);
             if (best.len() < limit || smallest.is_some_and(|b| file.bytes > b))
+                && (words.is_empty() || has_words(&file.name))
                 && wanted(&file.name)
             {
                 best.push(Reverse((
@@ -702,6 +709,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn files_are_found_by_words_of_their_name() {
+        let tree = tree_of(&[
+            r"C:\a\Звіт за Травень.docx",
+            r"C:\Звіти\b.docx",
+            r"C:\звіт.txt",
+        ]);
+        let history = History::default();
+        let names = |query: &str| -> Vec<String> {
+            let hits = largest_files(&tree, &nowhere(&history), 10, None, query);
+            hits.into_iter().map(|hit| hit.name).collect()
+        };
+        assert_eq!(names("ЗВІТ"), ["звіт.txt", "Звіт за Травень.docx"]);
+        assert_eq!(names(" трав  звіт "), ["Звіт за Травень.docx"]);
+        assert_eq!(names("немає"), Vec::<String>::new());
+        assert_eq!(names(" ").len(), 3);
+    }
+
+    #[test]
     fn adds_up_sizes_and_counts_at_every_level() {
         let dir = sample();
         let progress = ScanProgress::default();
@@ -839,7 +864,7 @@ pub(crate) mod tests {
                 .iter()
                 .all(|e| e.class.safety == Safety::Keep)
         );
-        let hits = largest_files(&tree, &inside(&at, &history), 1, None);
+        let hits = largest_files(&tree, &inside(&at, &history), 1, None, "");
         assert_eq!(hits[0].class.safety, Safety::Keep);
         let loose = list_entries(&tree, &nowhere(&history), 50);
         assert!(
@@ -871,7 +896,7 @@ pub(crate) mod tests {
         let history = History::default();
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
-        let hits = largest_files(&tree, &nowhere(&history), 2, None);
+        let hits = largest_files(&tree, &nowhere(&history), 2, None, "");
         assert_eq!(hits.len(), 2);
         assert_eq!((hits[0].name.as_str(), hits[0].bytes), ("a.bin", 10));
         assert!(hits[0].folders.is_empty());
@@ -880,8 +905,11 @@ pub(crate) mod tests {
             hits[1].folders,
             vec!["docs".to_string(), "deep".to_string()]
         );
-        assert_eq!(largest_files(&tree, &nowhere(&history), 10, None).len(), 3);
-        assert!(largest_files(&tree, &nowhere(&history), 0, None).is_empty());
+        assert_eq!(
+            largest_files(&tree, &nowhere(&history), 10, None, "").len(),
+            3
+        );
+        assert!(largest_files(&tree, &nowhere(&history), 0, None, "").is_empty());
     }
 
     #[test]
@@ -890,10 +918,10 @@ pub(crate) mod tests {
         let dir = sample();
         let tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
         // The bigger `a.bin` is of another group.
-        let hits = largest_files(&tree, &nowhere(&history), 1, Some(Category::Files));
+        let hits = largest_files(&tree, &nowhere(&history), 1, Some(Category::Files), "");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].name, "c.txt");
-        let none = largest_files(&tree, &nowhere(&history), 5, Some(Category::Games));
+        let none = largest_files(&tree, &nowhere(&history), 5, Some(Category::Games), "");
         assert!(none.is_empty());
     }
 

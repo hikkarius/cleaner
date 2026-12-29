@@ -104,3 +104,10 @@ test("what was not opened for long is looked for by age", async ({ window }) => 
   await window.getByRole("button", { name: "Дії: Стара система" }).click();
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
 });
+
+test("files are looked for by name", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await window.getByRole("searchbox").fill("стрім");
+  await expect(window.getByText("Стрім.mp4")).toBeVisible();
+  expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toEqual({ only: null, named: "стрім" });
+});

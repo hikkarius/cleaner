@@ -93,10 +93,10 @@ export async function loadEntries(path: string[]): Promise<Listing | null> {
   }
 }
 
-/** The biggest files anywhere in the last scan, or of one group; empty if there is none. */
-export async function loadBiggestFiles(only: Category | null): Promise<FileHit[]> {
+/** The biggest files anywhere in the last scan, or of one group, or with these words in the name; empty if there is none. */
+export async function loadBiggestFiles(only: Category | null, named: string): Promise<FileHit[]> {
   try {
-    return await invoke<FileHit[]>("biggest_files", { only });
+    return await invoke<FileHit[]>("biggest_files", { only, named });
   } catch {
     return [];
   }
