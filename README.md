@@ -32,6 +32,6 @@ npm run tauri dev
 Перевірки, ті самі, що й на GitHub:
 
 ```
-npm run check && npm test && npm run knip && npm run build
+npm run check && npm run lint && npm test && npm run knip && npm run build
 cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo test --workspace && cargo machete
 ```

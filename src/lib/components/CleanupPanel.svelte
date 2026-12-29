@@ -14,7 +14,6 @@
     recycleItems,
     setGroup,
     setItem,
-    type CleanupGroup,
     type CleanupProgress,
     type CleanupOffer,
     type NoOffer,
@@ -39,17 +38,14 @@
   let ready = $derived(offer && typeof offer === "object" ? offer : null);
   let groups = $derived(ready?.groups ?? null);
   let failed = $state(false);
-  let selected = $state(new Set<number>());
+  /** What is ticked; each new offer starts from its own ticks. */
+  let selected = $derived(initialSelection(groups ?? []));
   let open = $state(new Set<string>());
   let progress = $state<CleanupProgress | null>(null);
   let stopping = $state(false);
   let binFailed = $state(false);
   let outcome = $state<Outcome | null>(null);
   let dialog = $state<HTMLDialogElement | null>(null);
-
-  $effect(() => {
-    selected = initialSelection(groups ?? []);
-  });
 
   /** How many names of each group the confirmation lists before "і ще". */
   const CONFIRM_NAMES = 5;

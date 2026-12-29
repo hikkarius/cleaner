@@ -30,7 +30,7 @@
   $effect(() => {
     const wanted = path;
     void removed;
-    loadEntries(wanted).then((result) => {
+    void loadEntries(wanted).then((result) => {
       if (wanted !== path) return; // the user has already moved on
       listing = result;
       missing = result === null;

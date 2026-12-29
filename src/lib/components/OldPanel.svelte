@@ -30,7 +30,7 @@
   $effect(() => {
     const wanted = days;
     void changed;
-    loadOld(wanted).then((result) => {
+    void loadOld(wanted).then((result) => {
       if (wanted === days) found = result; // else the person has already chosen another age
     });
   });

@@ -44,7 +44,7 @@
     // The same group read again keeps the old list till the new one comes, so nothing blinks.
     if (shown !== wanted) files = null;
     shown = wanted;
-    loadBiggestFiles(wanted, words).then((result) => {
+    void loadBiggestFiles(wanted, words).then((result) => {
       if (wanted === category && words === named) files = result; // else the person has already chosen another group
     });
   });
