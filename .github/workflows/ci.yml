@@ -43,7 +43,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       # Builds the interface first, so a broken build fails here too.
-      - run: npm run e2e -- t.spec --repeat-each 60
+      - run: npm run e2e
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
