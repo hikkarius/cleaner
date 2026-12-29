@@ -1,6 +1,6 @@
 {
   "name": "cleaner",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "description": "Чистильник: показує, що займає місце на диску, і допомагає безпечно чистити",
   "private": true,
   "license": "UNLICENSED",

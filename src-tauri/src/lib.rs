@@ -8,11 +8,13 @@ use cleaner_core::clean::{
 };
 use cleaner_core::drives::Drive;
 use cleaner_core::drives::is_fixed;
+use cleaner_core::duplicates::{self, Found, SameSize, Search, Twins, recycle_copies};
 use cleaner_core::elevation::{
     RelaunchError, is_elevated, relaunch_elevated, runs_as_signed_in_person,
 };
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::history::{self, Gone, Past, Record};
+use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
 use cleaner_core::pick::{Picked, recycle_picked, refusal};
 use cleaner_core::scan::{
@@ -50,6 +52,8 @@ struct Scans {
     cleaned: AtomicU64,
     /// Set to stop the clean-up that runs now.
     stop_cleanup: AtomicBool,
+    /// The search for equal files that runs now, if any.
+    search: Mutex<Option<Arc<Search>>>,
 }
 
 /// The plan the screen shows: its own number, the scan generation it came from, and its items.
@@ -69,6 +73,8 @@ struct LastScan {
     profile: Option<String>,
     /// When the scan began, seconds since 1970.
     began: u64,
+    /// The equal files found last; only these can go through `recycle_duplicates`.
+    twins: Mutex<Arc<Vec<Twins>>>,
 }
 
 impl LastScan {
@@ -172,6 +178,8 @@ async fn start_scan(
         *current = Some(Arc::clone(&progress));
     }
     let _running = RunningScan(&scans);
+    // A search in the old tree is of no use any more, and it holds that tree.
+    cancel_duplicates(app.state());
     // Free the previous tree before building a new one: on a full drive it can take hundreds of MB.
     if let Ok(mut last) = scans.last.lock() {
         *last = None;
@@ -222,6 +230,7 @@ async fn start_scan(
                     history,
                     profile: own_profile(),
                     began,
+                    twins: Mutex::default(),
                 }));
             }
             Ok(summary)
@@ -461,6 +470,18 @@ struct Remaining {
     categories: Vec<CategoryTotal>,
 }
 
+impl Remaining {
+    fn of(tree: &FolderNode, base: &[String]) -> Self {
+        Remaining {
+            bytes: tree.bytes,
+            in_cloud: tree.in_cloud,
+            file_count: tree.file_count,
+            folder_count: tree.folder_count,
+            categories: category_totals(tree, base),
+        }
+    }
+}
+
 /// Sends one thing of the last scan, picked by hand, to the Recycle Bin: `name` in the folder at
 /// `folders` from the scanned root down. The rules and the disk are asked again first. Takes it out
 /// of the scan too, and says what remains. Errors: a reason of [`Why`] (`changed`, `busy`, …),
@@ -495,13 +516,7 @@ async fn recycle_entry(
                 bytes,
             }],
         );
-        Ok(Remaining {
-            bytes: tree.bytes,
-            in_cloud: tree.in_cloud,
-            file_count: tree.file_count,
-            folder_count: tree.folder_count,
-            categories: category_totals(&tree, &last.base),
-        })
+        Ok(Remaining::of(&tree, &last.base))
     })
     .await
     .map_err(|_| "failed".to_owned())?;
@@ -512,6 +527,128 @@ async fn recycle_entry(
         *plan = None;
     }
     result.map_err(|why| why.code().to_owned())
+}
+
+/// How much of the equal files' search is done, in bytes, for the window.
+#[derive(Clone, serde::Serialize)]
+struct SearchProgress {
+    done: u64,
+    total: u64,
+}
+
+/// Looks for equal files in the last scan, reading those of the same size. Sends
+/// `duplicates-progress` events; `cancel_duplicates` or a new scan stops it. Errors: `no_scan`,
+/// `busy`, `stopped`, `failed`.
+#[tauri::command]
+async fn find_duplicates(app: AppHandle, scans: State<'_, Scans>) -> Result<Found, String> {
+    let last = last_scan(&scans)?;
+    let search = Arc::new(Search::default());
+    {
+        let mut running = scans.search.lock().map_err(|_| "failed".to_owned())?;
+        if running.is_some() {
+            return Err("busy".into());
+        }
+        *running = Some(Arc::clone(&search));
+    }
+    let done = Arc::new(AtomicBool::new(false));
+    let _stop_ticker = StopFlag(Arc::clone(&done));
+    {
+        let (app, search) = (app.clone(), Arc::clone(&search));
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                let (done, total) = search.progress();
+                // The window may be closing; a lost progress event does no harm.
+                let _ = app.emit("duplicates-progress", SearchProgress { done, total });
+                std::thread::sleep(PROGRESS_EVERY);
+            }
+        });
+    }
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        let files = {
+            let tree = last.tree.read().map_err(|_| "failed")?;
+            SameSize::of(&tree, &last.place(&last.base))
+        };
+        let found = duplicates::find(files, &search).ok_or("stopped")?;
+        let mut twins = last.twins.lock().map_err(|_| "failed")?;
+        *twins = Arc::new(found.groups.clone());
+        Ok(found)
+    })
+    .await
+    .map_err(|_| "failed".to_owned());
+    if let Ok(mut running) = scans.search.lock() {
+        *running = None;
+    }
+    found?.map_err(str::to_owned)
+}
+
+/// Stops the running search for equal files, if there is one.
+#[tauri::command]
+fn cancel_duplicates(scans: State<'_, Scans>) {
+    if let Ok(running) = scans.search.lock()
+        && let Some(search) = running.as_ref()
+    {
+        search.stop();
+    }
+}
+
+/// What came of moving copies, and what the scanned folder holds after it.
+#[derive(serde::Serialize)]
+struct CopiesMoved {
+    outcome: Outcome,
+    remaining: Remaining,
+}
+
+/// Sends the copies at `paths` to the Recycle Bin: only those the last search found, each checked
+/// again, and never the last one of its group. Sends `cleanup-progress` events, and `cancel_cleanup`
+/// stops it. Errors: `no_scan`, `other_user`, `failed`.
+#[tauri::command]
+async fn recycle_duplicates(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    paths: Vec<String>,
+) -> Result<CopiesMoved, String> {
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
+    let last = last_scan(&scans)?;
+    scans.stop_cleanup.store(false, Ordering::SeqCst);
+    let moved = tauri::async_runtime::spawn_blocking(move || {
+        let twins = Arc::clone(&*last.twins.lock().map_err(|_| "failed")?);
+        let checks = Checks {
+            on_fixed_drive: &is_fixed,
+            profile: last.profile.as_deref(),
+        };
+        let total = paths.len();
+        let chosen = paths.into_iter().collect();
+        let mut outcome = recycle_copies(
+            &twins,
+            &chosen,
+            last.began,
+            &checks,
+            send_to_recycle_bin,
+            |done| {
+                let _ = app.emit("cleanup-progress", CleanupProgress { done, total });
+                !app.state::<Scans>().stop_cleanup.load(Ordering::SeqCst)
+            },
+        );
+        let mut tree = last.tree.write().map_err(|_| "failed")?;
+        let files = twins.iter().flat_map(|group| &group.files);
+        for twin in files.filter(|twin| outcome.gone.iter().any(|g| g.path == twin.path)) {
+            tree.remove(&twin.folders, &twin.name);
+        }
+        remember(&app, std::mem::take(&mut outcome.gone));
+        Ok(CopiesMoved {
+            outcome,
+            remaining: Remaining::of(&tree, &last.base),
+        })
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?;
+    // The plan on screen may hold what has just gone; the window asks for a new one.
+    if let Ok(mut plan) = scans.plan.lock() {
+        *plan = None;
+    }
+    moved.map_err(str::to_owned)
 }
 
 /// Where the history of clean-ups lies: `%LOCALAPPDATA%\ua.hikkarius.cleaner\history.jsonl`.
@@ -559,6 +696,58 @@ fn reveal(path: &str) -> bool {
 #[cfg(not(windows))]
 fn reveal(_path: &str) -> bool {
     false
+}
+
+/// Asks Windows how much old updates take. Needs administrator rights and up to a few minutes.
+#[tauri::command]
+async fn look_at_leftovers() -> Result<Store, Failure> {
+    tauri::async_runtime::spawn_blocking(windows_store::look)
+        .await
+        .map_err(|_| Failure::Failed)?
+}
+
+/// Lets Windows clean up after its updates and looks again. Sends the percent done as
+/// `leftovers-progress` events. It can't be stopped: Windows should finish what it began.
+#[tauri::command]
+async fn clean_leftovers(app: AppHandle) -> Result<Store, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        windows_store::clean(&mut |percent| {
+            let _ = app.emit("leftovers-progress", percent);
+        })?;
+        windows_store::look()
+    })
+    .await
+    .map_err(|_| Failure::Failed)?
+}
+
+#[cfg(windows)]
+use cleaner_core::leftovers as windows_store;
+
+/// Outside Windows there is no component store.
+#[cfg(not(windows))]
+mod windows_store {
+    use super::{Failure, Store};
+
+    pub fn look() -> Result<Store, Failure> {
+        Err(Failure::Failed)
+    }
+
+    pub fn clean(_heard: &mut dyn FnMut(f64)) -> Result<(), Failure> {
+        Err(Failure::Failed)
+    }
+}
+
+/// Opens Windows' own page on freeing space.
+#[tauri::command]
+fn open_storage_settings() -> bool {
+    #[cfg(windows)]
+    {
+        cleaner_core::clean::open_storage_settings()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// Opens the Recycle Bin in Windows. The program itself never empties it.
@@ -648,6 +837,12 @@ pub fn run() {
             recycle_entry,
             show_in_explorer,
             past_cleanups,
+            look_at_leftovers,
+            clean_leftovers,
+            open_storage_settings,
+            find_duplicates,
+            cancel_duplicates,
+            recycle_duplicates,
             find_update,
             install_update,
             biggest_files

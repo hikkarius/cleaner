@@ -25,9 +25,9 @@ export type CleanupGroup = {
 };
 
 /** Why a thing was left where it is, as the Rust core's `clean::Why`. */
-export type Why = "changed" | "busy" | "no_room" | "too_many" | "link" | "not_allowed";
+export type Why = "changed" | "busy" | "no_room" | "too_many" | "link" | "not_allowed" | "last_copy";
 
-type Left = { path: string; group: GroupName; bytes: number; why: Why };
+type Left = { path: string; group: GroupName | null; bytes: number; why: Why };
 
 /** What came of a clean-up, as the Rust core's `clean::Outcome`. */
 export type Outcome = {
@@ -47,6 +47,7 @@ export const WHY: Record<Why, string> = {
   too_many: "У папці забагато файлів, щоб перевірити кожен",
   link: "Містять посилання на іншу папку",
   not_allowed: "Захищені правилами безпеки",
+  last_copy: "Інших копій уже немає або вони змінилися, тож ця лишається",
 };
 
 /** What was left, gathered by reason, the biggest reason and the biggest things first. */
