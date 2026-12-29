@@ -7,7 +7,9 @@
 //! fixed drive, and for temporary files still be older than a week. What passes goes to the Recycle
 //! Bin, so all of it can be put back.
 
-use crate::classify::{Class, Kind, Safety, below_drive, classify, drive_of};
+use crate::classify::{
+    Class, Kind, SELF_CLEANED, Safety, below_drive, classify, drive_of, fits_name,
+};
 use crate::history::Gone;
 use crate::scan::{FolderNode, Place};
 use serde::Serialize;
@@ -105,6 +107,68 @@ impl Group {
 pub struct CleanupOffer {
     pub generation: u64,
     pub groups: Vec<GroupView>,
+    /// Caches the program only tells about: their own programs empty them.
+    pub elsewhere: Vec<Elsewhere>,
+}
+
+/// A cache that its own program empties, and how.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Elsewhere {
+    pub title: &'static str,
+    pub how: &'static str,
+    pub bytes: u64,
+}
+
+/// Less than this is not worth opening another program for.
+const WORTH_A_VISIT: u64 = 50 * 1024 * 1024;
+
+/// The caches in the person's profile that only their own programs should empty, biggest first.
+pub fn elsewhere(tree: &FolderNode, base: &Place) -> Vec<Elsewhere> {
+    let mut found: Vec<Elsewhere> = Vec::new();
+    for own in SELF_CLEANED {
+        let mut path = base.below.to_vec();
+        let bytes = bytes_at(tree, base, own.pattern(), &mut path);
+        match found.iter_mut().find(|e| e.title == own.title) {
+            Some(same) => same.bytes += bytes,
+            None => found.push(Elsewhere {
+                title: own.title,
+                how: own.how(),
+                bytes,
+            }),
+        }
+    }
+    found.retain(|e| e.bytes >= WORTH_A_VISIT);
+    found.sort_by_key(|e| std::cmp::Reverse(e.bytes));
+    found
+}
+
+/// How much lies in `folder`, at `path`, where `pattern` points to.
+fn bytes_at(folder: &FolderNode, at: &Place, pattern: &[&str], path: &mut Vec<String>) -> u64 {
+    let on_the_way = path.len() < pattern.len()
+        && pattern
+            .iter()
+            .zip(&*path)
+            .all(|(want, have)| fits_name(want, have));
+    if !on_the_way || !own_place(at.drive, path, at.profile) {
+        return 0;
+    }
+    let want = pattern[path.len()];
+    let last = path.len() + 1 == pattern.len();
+    let mut bytes = 0;
+    if last {
+        let files = folder.files.iter().filter(|f| fits_name(want, &f.name));
+        bytes += files.map(|f| f.bytes).sum::<u64>();
+    }
+    for sub in folder.folders.iter().filter(|f| fits_name(want, &f.name)) {
+        if last {
+            bytes += sub.bytes;
+        } else {
+            path.push(sub.name.clone());
+            bytes += bytes_at(sub, at, pattern, path);
+            path.pop();
+        }
+    }
+    bytes
 }
 
 /// The plan grouped for the screen, groups in a fixed order, each with up to `shown` biggest items.
@@ -324,6 +388,7 @@ pub fn is_protected(path: &str) -> bool {
         "v3-cache",
         "Media Cache",
         "Media Cache Files",
+        "media_cache",
     ];
     let below = below_drive(path);
     let is = |index: usize, names: &[&str]| {
@@ -984,6 +1049,75 @@ mod tests {
         assert_eq!(ids, [0, 1, 2, 3, 4]);
         assert!(found[1].is_folder && !found[0].is_folder);
         assert_eq!(found[1].bytes, 400);
+    }
+
+    #[test]
+    fn telegram_is_offered_and_caches_of_other_programs_only_told_about() {
+        const MB: u64 = 1024 * 1024;
+        let one = |name: &str, inside| folder(name, vec![], vec![inside]);
+        let full = |name: &str, mb| folder(name, vec![file("data", mb * MB, 1)], vec![]);
+        let account = folder(
+            "user_data#2",
+            vec![],
+            vec![full("cache", 9), full("media_cache", 8)],
+        );
+        let tdata = folder("tdata", vec![file("key_datas", MB, 1)], vec![account]);
+        let spotify = folder(
+            "Spotify",
+            vec![],
+            vec![full("Storage", 60), full("Data", 10)],
+        );
+        let capcut = one(
+            "CapCut",
+            folder(
+                "User Data",
+                vec![],
+                vec![full("Cache", 20), full("Projects", 900)],
+            ),
+        );
+        let thumbs = vec![
+            file("thumbcache_256.db", 80 * MB, 1),
+            file("other.db", MB, 1),
+        ];
+        let explorer = one(
+            "Microsoft",
+            one("Windows", folder("Explorer", thumbs, vec![])),
+        );
+        let local = folder("Local", vec![], vec![spotify, capcut, explorer]);
+        let appdata = folder(
+            "AppData",
+            vec![],
+            vec![local, one("Roaming", one("Telegram Desktop", tdata))],
+        );
+        let tree = one("", one("Users", one("artur", appdata)));
+        let me = Some(r"C:\Users\artur");
+        let found = offer(&tree, "C:", me, &InUse::default());
+        let telegram = r"C:\Users\artur\AppData\Roaming\Telegram Desktop\tdata\user_data#2";
+        assert_eq!(
+            paths(&found),
+            [
+                (format!(r"{telegram}\cache").as_str(), Group::Caches),
+                (format!(r"{telegram}\media_cache").as_str(), Group::Caches),
+            ]
+        );
+        let told = |profile| {
+            let (history, in_use) = (History::default(), InUse::default());
+            let at = Place {
+                drive: "C:",
+                below: &[],
+                history: &history,
+                profile,
+                in_use: &in_use,
+                around: None,
+            };
+            elsewhere(&tree, &at)
+                .iter()
+                .map(|e| (e.title, e.bytes / MB))
+                .collect::<Vec<_>>()
+        };
+        // CapCut's is too small to mention.
+        assert_eq!(told(me), [("Мініатюри Windows", 80), ("Spotify", 70)]);
+        assert_eq!(told(Some(r"C:\Users\guest")), []);
     }
 
     #[test]

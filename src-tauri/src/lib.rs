@@ -4,7 +4,7 @@ use cleaner_core::AppInfo;
 use cleaner_core::categories::{Category, CategoryTotal, category_totals};
 use cleaner_core::classify::{below_drive, classify, drive_of};
 use cleaner_core::clean::{
-    Candidate, Checks, CleanupOffer, Outcome, Why, plan, recycle, summarize,
+    Candidate, Checks, CleanupOffer, Outcome, Why, elsewhere, plan, recycle, summarize,
 };
 use cleaner_core::drives::Drive;
 use cleaner_core::drives::is_fixed;
@@ -417,15 +417,16 @@ async fn cleanup_plan(app: AppHandle, scans: State<'_, Scans>) -> Result<Cleanup
         return Err("rescan".into());
     }
     let last = last_scan(&scans)?;
-    let found = {
+    let (found, elsewhere) = {
         let last = Arc::clone(&last);
         tauri::async_runtime::spawn_blocking(move || {
             let personal = last.personal(&app).ok_or("failed")?;
             let tree = last.tree.read().map_err(|_| "failed")?;
-            let mut found = plan(&tree, &last.place(&last.base), now_seconds());
+            let base = last.place(&last.base);
+            let mut found = plan(&tree, &base, now_seconds());
             // What the person called personal is never offered, even a cache or an installer.
             found.retain(|c| personal.theme_of(&c.path, c.is_folder).is_none());
-            Ok::<_, &str>(found)
+            Ok::<_, &str>((found, elsewhere(&tree, &base)))
         })
         .await
         .map_err(|_| "failed".to_owned())??
@@ -448,6 +449,7 @@ async fn cleanup_plan(app: AppHandle, scans: State<'_, Scans>) -> Result<Cleanup
     Ok(CleanupOffer {
         generation: token,
         groups,
+        elsewhere,
     })
 }
 

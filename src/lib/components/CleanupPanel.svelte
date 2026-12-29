@@ -228,6 +228,20 @@
   </div>
 {/if}
 
+{#if ready && ready.elsewhere.length > 0 && !working && !outcome && !failed}
+  <section class="card elsewhere" aria-labelledby="elsewhere-title">
+    <h2 id="elsewhere-title">Це краще прибрати в самих програмах</h2>
+    <ul>
+      {#each ready.elsewhere as cache (cache.title)}
+        <li>
+          <div><strong>{cache.title}</strong><p class="quiet">{cache.how}</p></div>
+          <span class="size">{formatBytes(cache.bytes)}</span>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
 <dialog bind:this={dialog} aria-labelledby="confirm-title">
   <h2 id="confirm-title">Перемістити в Кошик?</h2>
   <ul class="summary">
@@ -263,6 +277,37 @@
 </dialog>
 
 <style>
+  .elsewhere {
+    padding: 12px 14px;
+  }
+
+  .elsewhere h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .elsewhere ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .elsewhere li {
+    display: flex;
+    gap: 20px;
+    justify-content: space-between;
+    padding: 10px 0;
+  }
+
+  .elsewhere li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .elsewhere p {
+    margin: 2px 0 0;
+  }
+
   .what,
   .meta {
     margin: 0;
