@@ -25,3 +25,10 @@ export function formatBytes(bytes: number): string {
   }).format(value);
   return `${text} ${UNITS[unit]}`;
 }
+
+/** A number with the right Ukrainian form of its word: 1 файл, 3 файли, 12 файлів. */
+export function count(n: number, one: string, few: string, many: string): string {
+  const form = new Intl.PluralRules("uk").select(n);
+  const word = form === "one" ? one : form === "few" ? few : many;
+  return `${n.toLocaleString("uk-UA")} ${word}`;
+}

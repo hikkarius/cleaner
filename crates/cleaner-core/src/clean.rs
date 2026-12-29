@@ -8,6 +8,7 @@
 //! Bin, so all of it can be put back.
 
 use crate::classify::{Class, Kind, Safety, below_drive, classify, drive_of};
+use crate::history::Gone;
 use crate::scan::FolderNode;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -222,7 +223,7 @@ fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec
 
 /// Whether `path` (folder names below `drive`, `C:`) lies outside every profile but `profile`
 /// (`C:\Users\artur`), the person's own.
-fn own_place(drive: &str, path: &[String], profile: Option<&str>) -> bool {
+pub(crate) fn own_place(drive: &str, path: &[String], profile: Option<&str>) -> bool {
     match path {
         [users, name, ..] if users.eq_ignore_ascii_case("Users") => profile.is_some_and(|own| {
             let below = below_drive(own);
@@ -368,6 +369,20 @@ pub enum Why {
     NotAllowed,
 }
 
+impl Why {
+    /// Its name for the window, as in JSON.
+    pub fn code(self) -> &'static str {
+        match self {
+            Why::Changed => "changed",
+            Why::Busy => "busy",
+            Why::NoRoom => "no_room",
+            Why::TooMany => "too_many",
+            Why::Link => "link",
+            Why::NotAllowed => "not_allowed",
+        }
+    }
+}
+
 /// One thing that was left where it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Left {
@@ -383,6 +398,9 @@ pub struct Outcome {
     /// Things now in the Recycle Bin.
     pub recycled: u64,
     pub recycled_bytes: u64,
+    /// The same things by name, for the history; the window does not need them.
+    #[serde(skip)]
+    pub gone: Vec<Gone>,
     /// Things left where they are, and why.
     pub left: Vec<Left>,
     /// Things never tried, because the person stopped the clean-up.
@@ -445,6 +463,10 @@ fn recycle_at(
             Ok(()) => {
                 outcome.recycled += 1;
                 outcome.recycled_bytes += candidate.bytes;
+                outcome.gone.push(Gone {
+                    path: candidate.path.clone(),
+                    bytes: candidate.bytes,
+                });
             }
             Err(why) => outcome.left.push(Left {
                 path: candidate.path.clone(),
@@ -460,40 +482,58 @@ fn recycle_at(
 /// The most entries a folder may hold for the check below; a bigger one is left for another time.
 const DEEP_CHECK_LIMIT: usize = 100_000;
 
-/// The second check, just before the Recycle Bin: the Windows path must still be allowed, every
-/// folder on the way must still be a real folder, and the thing itself must still be what the plan
-/// saw. A folder is walked again: no links inside, all readable, and for temporary files nothing
-/// inside newer than a week (by change or by creation, as copies keep old change dates).
+/// The second check, just before the Recycle Bin: the Windows path must still be allowed, the thing
+/// must still be what the plan saw, and for temporary files nothing inside may be newer than a week
+/// (by change or by creation, as copies keep old change dates).
 fn still_fine(
     candidate: &Candidate,
     now: u64,
     checks: &Checks,
     place: &dyn Fn(&str) -> PathBuf,
 ) -> Result<(), Why> {
-    let Some(drive) = candidate.path.get(..3) else {
+    let class = classify(&below_drive(&candidate.path), candidate.is_folder);
+    if is_protected(&candidate.path) || Group::of(class) != Some(candidate.group) {
+        return Err(Why::NotAllowed);
+    }
+    let newest = still_there(&candidate.path, candidate.is_folder, checks, place)?;
+    if old_enough(candidate.group, Some(newest), now) {
+        Ok(())
+    } else {
+        Err(Why::Changed)
+    }
+}
+
+/// The part of the second check that holds for anything that goes: a plain path on a fixed drive, no
+/// other person's, every folder on the way still a real folder, and the thing itself still a file or
+/// a folder as before. A folder is walked again: no links inside, all readable. Says when anything in
+/// it last changed or was made, seconds since 1970.
+pub(crate) fn still_there(
+    path: &str,
+    is_folder: bool,
+    checks: &Checks,
+    place: &dyn Fn(&str) -> PathBuf,
+) -> Result<u64, Why> {
+    let Some(drive) = path.get(..3) else {
         return Err(Why::NotAllowed);
     };
     let lettered = drive.as_bytes()[0].is_ascii_alphabetic() && drive.ends_with(":\\");
-    let below = below_drive(&candidate.path);
+    let below = below_drive(path);
     // Windows drops trailing dots and spaces and resolves `.` and `..`, so the rules could judge
     // one path while Windows deletes another. Such names never come from a scan.
-    let plain = below
-        .iter()
-        .all(|part| part != "." && part != ".." && !part.ends_with('.') && !part.ends_with(' '))
-        && !candidate.path.contains('/');
-    if !lettered || !plain || !(checks.on_fixed_drive)(drive) || is_protected(&candidate.path) {
+    let plain = !below.is_empty()
+        && below.iter().all(|part| {
+            part != "." && part != ".." && !part.ends_with('.') && !part.ends_with(' ')
+        })
+        && !path.contains('/');
+    if !lettered || !plain || !(checks.on_fixed_drive)(drive) {
         return Err(Why::NotAllowed);
     }
-    if !own_place(&candidate.path[..2], &below, checks.profile) {
-        return Err(Why::NotAllowed);
-    }
-    let class = classify(&below, candidate.is_folder);
-    if Group::of(class) != Some(candidate.group) {
+    if !own_place(&path[..2], &below, checks.profile) {
         return Err(Why::NotAllowed);
     }
     // Every folder on the way: a junction put there after the scan would lead somewhere else.
     for depth in 1..below.len() {
-        let folder = full_path(&candidate.path[..2], &below[..depth]);
+        let folder = full_path(&path[..2], &below[..depth]);
         let meta = std::fs::symlink_metadata(place(&folder)).map_err(|e| unread(&e))?;
         if is_link(&meta) {
             return Err(Why::Link);
@@ -503,23 +543,19 @@ fn still_fine(
         }
     }
     // `symlink_metadata` does not follow links.
-    let real = place(&candidate.path);
+    let real = place(path);
     let meta = std::fs::symlink_metadata(&real).map_err(|e| unread(&e))?;
     if is_link(&meta) {
         return Err(Why::Link);
     }
-    if meta.is_dir() != candidate.is_folder {
+    if meta.is_dir() != is_folder {
         return Err(Why::Changed);
     }
-    let mut newest = changed(&meta).ok_or(Why::Changed)?;
-    if candidate.is_folder {
-        newest = newest.max(deep_check(&real)?);
+    let newest = changed(&meta).ok_or(Why::Changed)?;
+    if is_folder {
+        return Ok(newest.max(deep_check(&real)?));
     }
-    if old_enough(candidate.group, Some(newest), now) {
-        Ok(())
-    } else {
-        Err(Why::Changed)
-    }
+    Ok(newest)
 }
 
 /// Why something could not be read: it is gone, or Windows does not let it be read now.
@@ -997,6 +1033,15 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_has_the_same_name_everywhere() {
+        use Why::*;
+        for why in [Changed, Busy, NoRoom, TooMany, Link, NotAllowed] {
+            let json = serde_json::to_value(why).expect("serializes");
+            assert_eq!(json, why.code());
+        }
+    }
+
+    #[test]
     fn a_temp_item_of_unknown_age_stays() {
         assert!(!old_enough(Group::Temp, None, NOW));
         assert!(old_enough(Group::Temp, Some(NOW - 8 * DAY), NOW));
@@ -1181,6 +1226,8 @@ mod tests {
         let outcome = fake.clean(&chosen, &mut sent);
         assert_eq!(sent, [fake.real(&old)]);
         assert_eq!((outcome.recycled, outcome.recycled_bytes), (1, 1));
+        assert_eq!(outcome.gone.len(), 1);
+        assert_eq!(outcome.gone[0].path, old);
         use Why::{Changed, NotAllowed};
         assert_eq!(
             reasons(&outcome),

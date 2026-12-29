@@ -3,6 +3,8 @@
   import { formatBytes } from "$lib/format";
   import { joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
   import { openedLine } from "$lib/opened";
+  import type { At, Target } from "$lib/pick";
+  import MoreButton from "./MoreButton.svelte";
   import SafetyMark from "./SafetyMark.svelte";
 
   let {
@@ -10,6 +12,8 @@
     categories,
     category = $bindable(),
     onopen,
+    removed,
+    onmenu,
   }: {
     root: string;
     /** The groups that have files, biggest first. */
@@ -17,14 +21,26 @@
     /** The group shown now; null shows them all. */
     category: Category | null;
     onopen: (folders: string[]) => void;
+    /** Goes up when something left the scan, so the list is read again. */
+    removed: number;
+    onmenu: (target: Target, at: At) => void;
   } = $props();
 
   let files = $state<FileHit[] | null>(null);
   const now = Date.now() / 1000;
 
+  function menu(file: FileHit, at: At) {
+    const { folders, name, bytes, refusal } = file;
+    onmenu({ folders, name, is_folder: false, bytes, refusal, what: file.class.what }, at);
+  }
+
+  let shown: Category | null | undefined;
   $effect(() => {
     const wanted = category;
-    files = null;
+    void removed;
+    // The same group read again keeps the old list till the new one comes, so nothing blinks.
+    if (shown !== wanted) files = null;
+    shown = wanted;
     loadBiggestFiles(wanted).then((result) => {
       if (wanted === category) files = result; // else the person has already chosen another group
     });
@@ -45,7 +61,12 @@
 {:else}
   <ol class="rows card">
     {#each files as file, i (i)}
-      <li>
+      <li
+        oncontextmenu={(event) => {
+          event.preventDefault();
+          menu(file, { x: event.clientX, y: event.clientY });
+        }}
+      >
         <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
           <span class="text">
             <span class="name">{file.name}</span>
@@ -57,6 +78,7 @@
             <span class="size">{formatBytes(file.bytes)}</span>
           </span>
         </button>
+        <MoreButton name={file.name} onopen={(at) => menu(file, at)} />
       </li>
     {/each}
   </ol>
@@ -96,8 +118,14 @@
     gap: 4px;
   }
 
+  li {
+    display: flex;
+    align-items: center;
+  }
+
   .row {
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     min-height: 52px;
     box-sizing: border-box;
     display: flex;

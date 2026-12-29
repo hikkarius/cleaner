@@ -1,14 +1,26 @@
 <script lang="ts">
   import { formatBytes } from "$lib/format";
-  import { loadEntries, type Listing } from "$lib/scan";
+  import { loadEntries, type Entry, type Listing } from "$lib/scan";
   import { squarify } from "$lib/treemap";
+  import type { At, Target } from "$lib/pick";
   import Breadcrumbs from "./Breadcrumbs.svelte";
   import { CATEGORIES, categoryOf, type Category } from "$lib/categories";
   import { SAFETY_LABELS } from "$lib/classes";
 
-  let { root, path = $bindable() }: { root: string; path: string[] } = $props();
+  let {
+    root,
+    path = $bindable(),
+    removed,
+    onmenu,
+  }: {
+    root: string;
+    path: string[];
+    /** Goes up when something left the scan, so the map is drawn again. */
+    removed: number;
+    onmenu: (target: Target, at: At) => void;
+  } = $props();
 
-  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; /** The CSS variable of its colour. */ colour: Category | "rest"; about: string };
+  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; /** The CSS variable of its colour. */ colour: Category | "rest"; about: string; /** What the tile shows; none for the small ones together. */ entry: Entry | null };
 
   let listing = $state<Listing | null>(null);
   let missing = $state(false);
@@ -17,6 +29,7 @@
 
   $effect(() => {
     const wanted = path;
+    void removed;
     loadEntries(wanted).then((result) => {
       if (wanted !== path) return; // the user has already moved on
       listing = result;
@@ -36,13 +49,14 @@
         open: e.is_folder && !e.unreadable,
         colour: categoryOf(e.class.kind),
         about: `${e.class.what} Позначка: ${SAFETY_LABELS[e.class.safety]}.`,
+        entry: e,
       },
     }));
     if (listing.hidden_bytes > 0) {
       const name = `Ще ${listing.hidden_count.toLocaleString("uk-UA")} дрібних`;
       pieces.push({
         value: listing.hidden_bytes,
-        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: "rest", about: "" },
+        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: "rest", about: "", entry: null },
       });
     }
     return squarify(pieces, { x: 0, y: 0, w: width, h: height }).map((tile) => ({
@@ -65,6 +79,14 @@
     if ((listing?.hidden_bytes ?? 0) > 0) groups.push({ colour: "rest", label: "Дрібні записи разом" });
     return groups;
   });
+
+  function menu(event: MouseEvent, entry: Entry | null) {
+    if (!entry) return;
+    event.preventDefault();
+    const { name, is_folder, bytes, refusal } = entry;
+    const at = { x: event.clientX, y: event.clientY };
+    onmenu({ folders: path, name, is_folder, bytes, refusal, what: entry.class.what }, at);
+  }
 
   function open(name: string) {
     path = [...path, name];
@@ -92,6 +114,7 @@
           aria-label={tile.label}
           title={tile.label}
           onclick={() => open(tile.item.name)}
+          oncontextmenu={(event) => menu(event, tile.item.entry)}
         >
           {#if tile.roomy}<span class="name">{tile.item.name}</span><span class="size">{formatBytes(tile.item.bytes)}</span>{/if}
         </button>
@@ -99,6 +122,7 @@
         <div
           class={["tile", { roomy: tile.roomy }]}
           role="img"
+          oncontextmenu={(event) => menu(event, tile.item.entry)}
           style:left="{tile.x}px"
           style:top="{tile.y}px"
           style:width="{tile.w}px"
@@ -119,7 +143,7 @@
       {/each}
     </ul>
   {/if}
-  <p class="quiet">Більший прямокутник — більше місця. Колір каже, що це. Клік по папці відкриває її.</p>
+  <p class="quiet">Більший прямокутник — більше місця. Колір каже, що це. Клік по папці відкриває її, права кнопка миші — дії.</p>
 {/if}
 
 <style>

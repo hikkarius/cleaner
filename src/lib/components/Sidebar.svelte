@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type View = "home" | "map" | "files" | "clean";
+  export type View = "home" | "map" | "files" | "clean" | "history";
 </script>
 
 <script lang="ts">
@@ -32,6 +32,7 @@
     { view: "map", label: "Карта диска", icon: "map" },
     { view: "files", label: "Найбільше", icon: "bars" },
     { view: "clean", label: "Можна прибрати", icon: "clean" },
+    { view: "history", label: "Історія", icon: "history" },
   ];
 
   let theme = $state(savedTheme());

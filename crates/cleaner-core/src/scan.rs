@@ -9,6 +9,7 @@
 use crate::categories::{Category, CategoryTotal};
 use crate::classify::{Class, classify};
 use crate::opened::{History, Opened};
+use crate::pick::{Refusal, refusal};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::fs;
@@ -315,6 +316,39 @@ pub fn find_folder<'a>(tree: &'a FolderNode, path: &[String]) -> Option<&'a Fold
     })
 }
 
+impl FolderNode {
+    /// Takes the thing called `name` out of the folder at `folders` below this one, and its sizes and
+    /// counts out of every folder on the way. Returns its bytes; `None` when there is no such thing.
+    pub fn remove(&mut self, folders: &[String], name: &str) -> Option<u64> {
+        self.take_out(folders, name).map(|gone| gone[0])
+    }
+
+    /// The bytes, cloud bytes, files and folders that went.
+    fn take_out(&mut self, folders: &[String], name: &str) -> Option<[u64; 4]> {
+        let gone = if let Some((next, rest)) = folders.split_first() {
+            let sub = self.folders.iter_mut().find(|f| &f.name == next)?;
+            sub.take_out(rest, name)?
+        } else if let Some(index) = self.folders.iter().position(|f| f.name == name) {
+            let sub = self.folders.remove(index);
+            [
+                sub.bytes,
+                sub.in_cloud,
+                sub.file_count,
+                sub.folder_count + 1,
+            ]
+        } else {
+            let index = self.files.iter().position(|f| f.name == name)?;
+            let file = self.files.remove(index);
+            [file.bytes, file.in_cloud, 1, 0]
+        };
+        self.bytes -= gone[0];
+        self.in_cloud -= gone[1];
+        self.file_count -= gone[2];
+        self.folder_count -= gone[3];
+        Some(gone)
+    }
+}
+
 /// One folder or file inside a folder, as the folder view shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
@@ -333,6 +367,8 @@ pub struct Entry {
     pub class: Class,
     /// When it was last opened, as far as Windows tells, and how that is known.
     pub opened: Option<Opened>,
+    /// Why it can't be sent to the Recycle Bin by hand; `None` when it can.
+    pub refusal: Option<Refusal>,
 }
 
 /// Where a folder of the tree lies, for telling what its entries are and when they were opened.
@@ -342,6 +378,8 @@ pub struct Place<'a> {
     /// The folder's own names below the drive.
     pub below: &'a [String],
     pub history: &'a History,
+    /// The person's own folder, `C:\Users\artur`: only there personal files can be picked.
+    pub profile: Option<&'a str>,
 }
 
 impl Place<'_> {
@@ -406,6 +444,11 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
             };
             path.push(name.clone());
             let class = classify(&path, is_folder);
+            let contents = match item {
+                Item::Folder(f) => Some(f),
+                Item::File(_) => None,
+            };
+            let refusal = refusal(at.drive, &path, class, contents, at.profile);
             path.pop();
             let full = at.full_path(&[], name);
             match item {
@@ -419,6 +462,7 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
                     unreadable: f.unreadable,
                     class,
                     opened: at.history.for_folder(&full),
+                    refusal,
                 },
                 Item::File(f) => Entry {
                     name: f.name.clone(),
@@ -430,6 +474,7 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
                     unreadable: false,
                     class,
                     opened: at.history.for_file(&full, f.accessed),
+                    refusal,
                 },
             }
         })
@@ -454,6 +499,8 @@ pub struct FileHit {
     pub class: Class,
     /// When it was last opened, as far as Windows tells, and how that is known.
     pub opened: Option<Opened>,
+    /// Why it can't be sent to the Recycle Bin by hand; `None` when it can.
+    pub refusal: Option<Refusal>,
 }
 
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
@@ -516,8 +563,10 @@ pub fn largest_files(
         .map(|Reverse((bytes, folders, name, modified, accessed))| {
             let mut path: Vec<String> = base.below.iter().chain(&folders).cloned().collect();
             path.push(name.clone());
+            let class = classify(&path, false);
             FileHit {
-                class: classify(&path, false),
+                class,
+                refusal: refusal(base.drive, &path, class, None, base.profile),
                 opened: base
                     .history
                     .for_file(&base.full_path(&folders, &name), accessed),
@@ -551,6 +600,7 @@ mod tests {
             drive: "",
             below: &[],
             history,
+            profile: Some(r"C:\Users\a"),
         }
     }
 
@@ -559,6 +609,7 @@ mod tests {
             drive: "C:",
             below,
             history,
+            profile: Some(r"C:\Users\a"),
         }
     }
     use std::fs::File;
@@ -679,6 +730,21 @@ mod tests {
         );
         assert!(find_folder(&tree, &path(&["docs", "nope"])).is_none());
         assert!(find_folder(&tree, &path(&["a.bin"])).is_none());
+    }
+
+    #[test]
+    fn takes_a_thing_out_with_its_sizes() {
+        let dir = sample();
+        let mut tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
+        let docs = ["docs".to_owned()];
+        assert_eq!(tree.remove(&docs, "nope"), None);
+        assert_eq!(tree.remove(&["nope".to_owned()], "b.txt"), None);
+        assert_eq!((tree.bytes, tree.file_count, tree.folder_count), (22, 3, 3));
+        assert_eq!(tree.remove(&docs, "b.txt"), Some(5));
+        assert_eq!((tree.bytes, tree.file_count, tree.folder_count), (17, 2, 3));
+        assert_eq!(tree.remove(&[], "docs"), Some(7));
+        assert_eq!((tree.bytes, tree.file_count, tree.folder_count), (10, 1, 1));
+        assert!(find_folder(&tree, &docs).is_none());
     }
 
     #[test]

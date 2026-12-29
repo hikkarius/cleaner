@@ -4,6 +4,7 @@ import type { Category, CategoryTotal } from "./categories";
 import type { Class } from "./classes";
 import { formatBytes } from "./format";
 import type { Opened } from "./opened";
+import type { Refusal } from "./pick";
 
 export type ScanProgress = { files: number; folders: number; bytes: number; skipped: number };
 
@@ -22,7 +23,7 @@ export type ScanSummary = {
   categories: CategoryTotal[];
 };
 
-type Entry = {
+export type Entry = {
   name: string;
   bytes: number;
   /** What is only in the cloud, on top of `bytes`. */
@@ -33,6 +34,8 @@ type Entry = {
   unreadable: boolean;
   class: Class;
   opened: Opened | null;
+  /** Why it can't be sent to the Recycle Bin by hand; null when it can. */
+  refusal: Refusal | null;
 };
 
 export type Listing = { bytes: number; entries: Entry[]; hidden_count: number; hidden_bytes: number };
@@ -44,6 +47,8 @@ export type FileHit = {
   modified: number | null;
   class: Class;
   opened: Opened | null;
+  /** Why it can't be sent to the Recycle Bin by hand; null when it can. */
+  refusal: Refusal | null;
 };
 
 /** What the Rust core reports when a scan does not finish. */

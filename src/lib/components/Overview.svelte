@@ -11,6 +11,7 @@
     drive,
     summary,
     offer,
+    moved,
     onclean,
     oncategory,
   }: {
@@ -18,6 +19,8 @@
     summary: ScanSummary;
     /** What can be cleaned, or why not; undefined while it is being looked for. */
     offer: CleanupOffer | NoOffer | null | undefined;
+    /** What went to the Recycle Bin since the scan: still taken, but no longer in its groups. */
+    moved: number;
     onclean: () => void;
     oncategory: (category: Category) => void;
   } = $props();
@@ -27,7 +30,7 @@
 
   let found = $derived(cleanable(offer && typeof offer === "object" ? offer.groups : []));
   let biggest = $derived(summary.categories[0]?.bytes ?? 0);
-  let unseen = $derived(drive ? unseenBytes(drive, summary.categories) : 0);
+  let unseen = $derived(drive ? unseenBytes(drive, summary.categories) - moved : 0);
 </script>
 
 {#if offer === "rescan"}
@@ -77,16 +80,14 @@
     {/each}
   </ul>
 {/if}
-{#if summary.in_cloud > 0}
+{#if summary.in_cloud > 0 || unseen >= WORTH_SAYING}
   <p class="quiet">
-    Ще {formatBytes(summary.in_cloud)} лежить лише в хмарі, наприклад в OneDrive. Місця на диску це не займає, тож у сумах його немає.
-  </p>
-{/if}
-{#if unseen >= WORTH_SAYING}
-  <p class="quiet">
-    Ще {formatBytes(unseen)} зайнято тим, чого програма не побачила: здебільшого це системні папки.{summary.method === "walk"
-      ? " Їх показує швидкий режим."
-      : ""}
+    {#if summary.in_cloud > 0}Лише в хмарі, не на диску: {formatBytes(summary.in_cloud)}.{/if}
+    {#if unseen >= WORTH_SAYING}
+      Ще {formatBytes(unseen)} зайнято системними папками, яких програма не бачить.{summary.method === "walk"
+        ? " Їх показує швидкий режим."
+        : ""}
+    {/if}
   </p>
 {/if}
 

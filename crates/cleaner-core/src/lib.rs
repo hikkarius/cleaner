@@ -9,7 +9,9 @@ pub mod clean;
 pub mod drives;
 pub mod elevation;
 pub mod fast_scan;
+pub mod history;
 pub mod opened;
+pub mod pick;
 pub mod scan;
 
 /// What the window shows about the program itself.

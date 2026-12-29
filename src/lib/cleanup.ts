@@ -25,7 +25,7 @@ export type CleanupGroup = {
 };
 
 /** Why a thing was left where it is, as the Rust core's `clean::Why`. */
-type Why = "changed" | "busy" | "no_room" | "too_many" | "link" | "not_allowed";
+export type Why = "changed" | "busy" | "no_room" | "too_many" | "link" | "not_allowed";
 
 type Left = { path: string; group: GroupName; bytes: number; why: Why };
 
@@ -40,7 +40,7 @@ export type Outcome = {
 
 export type CleanupProgress = { done: number; total: number };
 
-const REASONS: Record<Why, string> = {
+export const WHY: Record<Why, string> = {
   busy: "Зараз відкриті або Windows не дає їх чіпати",
   no_room: "Не вміщаються в Кошик: Windows видалила б їх назавжди",
   changed: "Змінилися або зникли після сканування",
@@ -51,10 +51,10 @@ const REASONS: Record<Why, string> = {
 
 /** What was left, gathered by reason, the biggest reason and the biggest things first. */
 export function leftByReason(left: Left[]): { reason: string; bytes: number; items: Left[] }[] {
-  return (Object.keys(REASONS) as Why[])
+  return (Object.keys(WHY) as Why[])
     .map((why) => {
       const items = left.filter((l) => l.why === why).sort((a, b) => b.bytes - a.bytes);
-      return { reason: REASONS[why], bytes: items.reduce((sum, i) => sum + i.bytes, 0), items };
+      return { reason: WHY[why], bytes: items.reduce((sum, i) => sum + i.bytes, 0), items };
     })
     .filter((g) => g.items.length > 0)
     .sort((a, b) => b.bytes - a.bytes);
