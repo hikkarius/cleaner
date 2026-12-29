@@ -45,7 +45,7 @@
 ## Перевірки (ті самі, що в CI)
 
 ```
-npm run check && npm test && npm run knip && npm run e2e
+npm run check && npm run lint && npm test && npm run knip && npm run e2e
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
 cargo test --workspace
