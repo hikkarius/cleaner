@@ -1,8 +1,8 @@
 //! The window: it only passes requests to `cleaner_core` and sends answers back.
 
 use cleaner_core::AppInfo;
-use cleaner_core::categories::{Category, category_totals};
-use cleaner_core::classify::{below_drive, drive_of};
+use cleaner_core::categories::{Category, CategoryTotal, category_totals};
+use cleaner_core::classify::{below_drive, classify, drive_of};
 use cleaner_core::clean::{
     Candidate, Checks, CleanupOffer, Outcome, Why, plan, recycle, summarize,
 };
@@ -13,13 +13,14 @@ use cleaner_core::elevation::{
 };
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::opened::History;
+use cleaner_core::pick::{Picked, recycle_picked, refusal};
 use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
     largest_files, list_entries,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -59,10 +60,14 @@ struct KeptPlan {
 
 /// A finished scan: its tree, where it lies, and this computer's hints on when things were opened.
 struct LastScan {
-    tree: FolderNode,
+    /// Changes only when a thing picked by hand goes to the Recycle Bin.
+    tree: RwLock<FolderNode>,
     drive: String,
     base: Vec<String>,
     history: History,
+    profile: Option<String>,
+    /// When the scan began, seconds since 1970.
+    began: u64,
 }
 
 impl LastScan {
@@ -72,7 +77,46 @@ impl LastScan {
             drive: &self.drive,
             below,
             history: &self.history,
+            profile: self.profile.as_deref(),
         }
+    }
+
+    /// The full Windows path of `name` in the folder at `folders` below the scanned root, if the scan
+    /// has it, and whether it is a folder.
+    fn find(&self, folders: &[String], name: &str) -> Option<Picked> {
+        let tree = self.tree.read().ok()?;
+        let parent = find_folder(&tree, folders)?;
+        let is_folder = parent.folders.iter().any(|f| f.name == name);
+        if !is_folder && !parent.files.iter().any(|f| f.name == name) {
+            return None;
+        }
+        let mut path = self.drive.clone();
+        for part in self.below(folders, name) {
+            path.push('\\');
+            path.push_str(&part);
+        }
+        Some(Picked { path, is_folder })
+    }
+
+    /// The names from the drive down to `name`.
+    fn below(&self, folders: &[String], name: &str) -> Vec<String> {
+        let mut below: Vec<String> = self.base.iter().chain(folders).cloned().collect();
+        below.push(name.to_owned());
+        below
+    }
+
+    /// Whether the rules let the person pick it.
+    fn may_go(&self, folders: &[String], name: &str) -> bool {
+        let Ok(tree) = self.tree.read() else {
+            return false;
+        };
+        let Some(parent) = find_folder(&tree, folders) else {
+            return false;
+        };
+        let folder = parent.folders.iter().find(|f| f.name == name);
+        let below = self.below(folders, name);
+        let class = classify(&below, folder.is_some());
+        refusal(&self.drive, &below, class, folder, self.profile.as_deref()).is_none()
     }
 }
 
@@ -151,6 +195,7 @@ async fn start_scan(
     }
 
     let started = Instant::now();
+    let began = now_seconds();
     let result = {
         let (root, progress) = (root.clone(), Arc::clone(&progress));
         let base = below_drive(&root);
@@ -170,10 +215,12 @@ async fn start_scan(
             let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method, totals);
             if let Ok(mut last) = scans.last.lock() {
                 *last = Some(Arc::new(LastScan {
-                    tree,
+                    tree: RwLock::new(tree),
                     drive,
                     base,
                     history,
+                    profile: own_profile(),
+                    began,
                 }));
             }
             Ok(summary)
@@ -229,7 +276,8 @@ fn last_scan(scans: &Scans) -> Result<Arc<LastScan>, String> {
 async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Listing, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let folder = find_folder(&last.tree, &path).ok_or("not_found")?;
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        let folder = find_folder(&tree, &path).ok_or("not_found")?;
         let at: Vec<String> = last.base.iter().chain(&path).cloned().collect();
         Ok(list_entries(folder, &last.place(&at), ENTRIES_LIMIT))
     })
@@ -246,15 +294,12 @@ async fn biggest_files(
 ) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
-        largest_files(
-            &last.tree,
-            &last.place(&last.base),
-            LARGEST_FILES_LIMIT,
-            only,
-        )
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        let at = last.place(&last.base);
+        Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only))
     })
     .await
-    .map_err(|_| "failed".to_owned())
+    .map_err(|_| "failed".to_owned())?
 }
 
 /// How many of each group's biggest items the screen lists.
@@ -295,17 +340,17 @@ async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
     let found = {
         let last = Arc::clone(&last);
         tauri::async_runtime::spawn_blocking(move || {
-            let profile = own_profile();
-            plan(
-                &last.tree,
+            let tree = last.tree.read().map_err(|_| "failed")?;
+            Ok::<_, &str>(plan(
+                &tree,
                 &last.drive,
                 &last.base,
-                profile.as_deref(),
+                last.profile.as_deref(),
                 now_seconds(),
-            )
+            ))
         })
         .await
-        .map_err(|_| "failed".to_owned())?
+        .map_err(|_| "failed".to_owned())??
     };
     let groups = summarize(&found, CLEANUP_SHOWN);
     let mut kept = scans.plan.lock().map_err(|_| "failed".to_owned())?;
@@ -403,6 +448,84 @@ fn cancel_cleanup(scans: State<'_, Scans>) {
     scans.stop_cleanup.store(true, Ordering::SeqCst);
 }
 
+/// What the scanned folder holds after something in it went.
+#[derive(serde::Serialize)]
+struct Remaining {
+    bytes: u64,
+    in_cloud: u64,
+    file_count: u64,
+    folder_count: u64,
+    categories: Vec<CategoryTotal>,
+}
+
+/// Sends one thing of the last scan, picked by hand, to the Recycle Bin: `name` in the folder at
+/// `folders` from the scanned root down. The rules and the disk are asked again first. Takes it out
+/// of the scan too, and says what remains. Errors: a reason of [`Why`] (`changed`, `busy`, …),
+/// `no_scan`, `other_user`, `failed`.
+#[tauri::command]
+async fn recycle_entry(
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+    name: String,
+) -> Result<Remaining, String> {
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
+    let last = last_scan(&scans)?;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let picked = last.find(&folders, &name).ok_or(Why::Changed)?;
+        if !last.may_go(&folders, &name) {
+            return Err(Why::NotAllowed);
+        }
+        let checks = Checks {
+            on_fixed_drive: &is_fixed,
+            profile: last.profile.as_deref(),
+        };
+        recycle_picked(&picked, last.began, &checks, send_to_recycle_bin)?;
+        let mut tree = last.tree.write().map_err(|_| Why::Changed)?;
+        tree.remove(&folders, &name);
+        Ok(Remaining {
+            bytes: tree.bytes,
+            in_cloud: tree.in_cloud,
+            file_count: tree.file_count,
+            folder_count: tree.folder_count,
+            categories: category_totals(&tree, &last.base),
+        })
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?;
+    // The plan on screen may hold what has just gone; the window asks for a new one.
+    if result.is_ok()
+        && let Ok(mut plan) = scans.plan.lock()
+    {
+        *plan = None;
+    }
+    result.map_err(|why| why.code().to_owned())
+}
+
+/// Shows one thing of the last scan in Windows Explorer. `false` when it could not.
+#[tauri::command]
+async fn show_in_explorer(
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+    name: String,
+) -> Result<bool, String> {
+    let last = last_scan(&scans)?;
+    Ok(last
+        .find(&folders, &name)
+        .is_some_and(|picked| reveal(&picked.path)))
+}
+
+#[cfg(windows)]
+fn reveal(path: &str) -> bool {
+    cleaner_core::pick::reveal(path)
+}
+
+#[cfg(not(windows))]
+fn reveal(_path: &str) -> bool {
+    false
+}
+
 /// Opens the Recycle Bin in Windows. The program itself never empties it.
 #[tauri::command]
 async fn open_recycle_bin() -> bool {
@@ -487,6 +610,8 @@ pub fn run() {
             recycle_items,
             cancel_cleanup,
             open_recycle_bin,
+            recycle_entry,
+            show_in_explorer,
             find_update,
             install_update,
             biggest_files

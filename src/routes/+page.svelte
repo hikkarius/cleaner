@@ -22,6 +22,7 @@
   import DiskMap from "$lib/components/DiskMap.svelte";
   import DriveBar from "$lib/components/DriveBar.svelte";
   import FolderView from "$lib/components/FolderView.svelte";
+  import ItemMenu from "$lib/components/ItemMenu.svelte";
   import Overview from "$lib/components/Overview.svelte";
   import ScanStatus from "$lib/components/ScanStatus.svelte";
   import Sidebar, { type View } from "$lib/components/Sidebar.svelte";
@@ -58,6 +59,10 @@
   let path = $state<string[]>([]);
   let asList = $state(false);
   let category = $state<Category | null>(null);
+  let menu = $state<ItemMenu | null>(null);
+  /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
+  let removed = $state(0);
+  let moved = $state(0);
   /** The drive to scan as soon as the running scan stops. */
   let next: string | null = null;
 
@@ -85,6 +90,8 @@
     message = "";
     path = [];
     category = null;
+    removed = 0;
+    moved = 0;
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onScanProgress((p) => (progress = p));
@@ -181,6 +188,7 @@
           {drive}
           {summary}
           {offer}
+          {moved}
           onclean={() => show("clean")}
           oncategory={(chosen) => {
             view = "files";
@@ -198,15 +206,17 @@
           <button type="button" aria-pressed={asList} onclick={() => (asList = true)}>Список</button>
         </div>
         {#if asList}
-          <FolderView {root} bind:path />
+          <FolderView {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
         {:else}
-          <DiskMap {root} bind:path />
+          <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
         {/if}
       {:else if view === "files"}
         <BiggestFiles
           {root}
           categories={summary.categories.map((c) => c.category)}
           bind:category
+          {removed}
+          onmenu={(target, at) => menu?.open(target, at)}
           onopen={(folders) => {
             path = folders;
             asList = true;
@@ -217,6 +227,17 @@
         <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
       {/if}
     {/if}
+    <ItemMenu
+      bind:this={menu}
+      {root}
+      onremoved={(target, remaining) => {
+        if (summary) summary = { ...summary, ...remaining };
+        removed += 1;
+        moved += target.bytes;
+        // A drive already cleaned keeps its note to scan again.
+        if (offer !== "rescan") void loadOffer();
+      }}
+    />
   </main>
 </div>
 
