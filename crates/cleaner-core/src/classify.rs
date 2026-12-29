@@ -131,8 +131,96 @@ const fn whole(
     }
 }
 
+/// A cache that is safe to empty only from inside its program: it lies together with things the person
+/// asked to keep, or Windows holds it open all the time.
+pub(crate) struct SelfCleaned {
+    pub title: &'static str,
+    rule: PlaceRule,
+}
+
+impl SelfCleaned {
+    pub fn pattern(&self) -> &'static [&'static str] {
+        self.rule.pattern
+    }
+
+    pub fn how(&self) -> &'static str {
+        self.rule.what
+    }
+}
+
+const fn self_cleaned(
+    title: &'static str,
+    pattern: &'static [&'static str],
+    how: &'static str,
+) -> SelfCleaned {
+    SelfCleaned {
+        title,
+        rule: place(pattern, Kind::Cache, Safety::Keep, how),
+    }
+}
+
+const SPOTIFY: &str = "Пісні, які Spotify тримає на диску, разом із завантаженими для офлайну. Прибирай у Spotify: Налаштування → Сховище → Очистити кеш, тоді завантажене лишиться.";
+const CAPCUT: &str = "Попередні перегляди й завантажені ефекти CapCut. Прибирай у самому CapCut: Налаштування → Кеш. Вручну не варто: чернетки можуть посилатися на ефекти звідси.";
+const THUMBNAILS: &str = "Маленькі зображення фото й відео для Провідника. Windows тримає їх відкритими, тож прибирай у Параметрах: Система → Сховище → Тимчасові файли → Ескізи. Потім вони створяться знову.";
+
+pub(crate) const SELF_CLEANED: &[SelfCleaned] = &[
+    self_cleaned(
+        "Spotify",
+        &["Users", "*", "AppData", "Local", "Spotify", "Storage"],
+        SPOTIFY,
+    ),
+    self_cleaned(
+        "Spotify",
+        &["Users", "*", "AppData", "Local", "Spotify", "Data"],
+        SPOTIFY,
+    ),
+    // The one from the Microsoft Store.
+    self_cleaned(
+        "Spotify",
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Packages",
+            "SpotifyAB.SpotifyMusic_*",
+            "LocalCache",
+            "Spotify",
+        ],
+        SPOTIFY,
+    ),
+    self_cleaned(
+        "CapCut",
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "CapCut",
+            "User Data",
+            "Cache",
+        ],
+        CAPCUT,
+    ),
+    self_cleaned(
+        "Мініатюри Windows",
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Local",
+            "Microsoft",
+            "Windows",
+            "Explorer",
+            "thumbcache_*",
+        ],
+        THUMBNAILS,
+    ),
+];
+
 const BROWSER_CACHE: &str = "Кеш браузера: збережені сторінки, щоб відкривати їх швидше. Можна прибрати, браузер завантажить знову.";
 const APP_CACHE: &str = "Кеш програми. Можна прибрати: програма створить його знову, твої дані й налаштування лишаться.";
+const TELEGRAM_CACHE: &str = "Кеш Telegram: фото й відео з чатів, які ти вже переглядав. Можна прибрати, коли Telegram закритий: він завантажить їх знову, чати й вхід лишаться.";
 const SHADER_CACHE: &str = "Кеш відеокарти для ігор і програм. Можна прибрати, перший запуск ігор після цього буде трохи довшим.";
 const PACKAGE_CACHE: &str = "Завантажені пакети для програмування (npm, pip та інші). Можна прибрати, за потреби завантажаться знову.";
 const ADOBE_CACHE: &str = "Кеш відео з Premiere Pro та After Effects. Можна прибрати, програма створить його знову, коли відкриєш проєкт.";
@@ -616,6 +704,33 @@ const PLACES: &[PlaceRule] = &[
         &["Users", "*", "AppData", "Roaming", "Code", "CachedData"],
         APP_CACHE,
     ),
+    // A second account is in `user_data#2`.
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Roaming",
+            "Telegram Desktop",
+            "tdata",
+            "user_data*",
+            "cache",
+        ],
+        TELEGRAM_CACHE,
+    ),
+    cache(
+        &[
+            "Users",
+            "*",
+            "AppData",
+            "Roaming",
+            "Telegram Desktop",
+            "tdata",
+            "user_data*",
+            "media_cache",
+        ],
+        TELEGRAM_CACHE,
+    ),
     cache(
         &["Users", "*", "AppData", "Local", "D3DSCache"],
         SHADER_CACHE,
@@ -939,6 +1054,7 @@ fn in_downloads(rule: &PlaceRule) -> bool {
 fn best_place(path: &[String]) -> Option<&'static PlaceRule> {
     PLACES
         .iter()
+        .chain(SELF_CLEANED.iter().map(|own| &own.rule))
         .filter(|rule| fits(rule, path))
         // The longest pattern wins; at the same length a rule for the place itself wins.
         .max_by_key(|rule| (rule.pattern.len(), rule.exact))
@@ -955,12 +1071,17 @@ fn fits(rule: &PlaceRule, path: &[String]) -> bool {
             .pattern
             .iter()
             .zip(path)
-            .all(|(want, have)| match want.strip_suffix('*') {
-                Some(start) => have
-                    .get(..start.len())
-                    .is_some_and(|head| head.eq_ignore_ascii_case(start)),
-                None => want.eq_ignore_ascii_case(have),
-            })
+            .all(|(want, have)| fits_name(want, have))
+}
+
+/// Whether the name `have` is what one part of a pattern wants.
+pub(crate) fn fits_name(want: &str, have: &str) -> bool {
+    match want.strip_suffix('*') {
+        Some(start) => have
+            .get(..start.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(start)),
+        None => want.eq_ignore_ascii_case(have),
+    }
 }
 
 /// The deepest folder on the path (or the thing itself, when it is a folder) that a name rule
@@ -1025,6 +1146,10 @@ mod tests {
             r"C:\Users\a\AppData\Local\NVIDIA\NvBackend",
             r"C:\Users\a\AppData\Roaming\Adobe\Common\Motion Graphics Templates",
             r"C:\Users\a\AppData\Roaming\npm\node_modules",
+            r"C:\Users\a\AppData\Roaming\Telegram Desktop\tdata\key_datas",
+            r"C:\Users\a\AppData\Roaming\Telegram Desktop\tdata\user_data",
+            r"C:\Users\a\AppData\Local\Spotify\Storage",
+            r"C:\Users\a\AppData\Local\CapCut\User Data\Projects",
         ] {
             assert!(crate::clean::is_protected(kept), "{kept}");
             assert_eq!(

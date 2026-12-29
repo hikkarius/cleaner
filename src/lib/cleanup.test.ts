@@ -138,7 +138,7 @@ describe("talking to the core", () => {
   });
 
   it("asks for the plan and sends the chosen ids", async () => {
-    const offer = { generation: 3, groups: [temp] };
+    const offer = { generation: 3, groups: [temp], elsewhere: [] };
     invoke
       .mockResolvedValueOnce(offer)
       .mockResolvedValueOnce({ recycled: 2, recycled_bytes: 150, left: [], not_reached: 0 });

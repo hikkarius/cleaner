@@ -23,6 +23,7 @@ for (const theme of ["dark", "light"]) {
 
 test("nothing goes to the Recycle Bin before the person confirms", async ({ window }) => {
   await window.getByRole("navigation").getByRole("button", { name: "Можна прибрати" }).click();
+  await expect(window.getByRole("region", { name: "Це краще прибрати в самих програмах" })).toContainText("Spotify");
   await window.getByRole("button", { name: "Прибрати…" }).click();
   const dialog = window.getByRole("dialog");
   await expect(dialog).toContainText("Temp");

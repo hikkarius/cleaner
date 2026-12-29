@@ -126,6 +126,7 @@ const ANSWERS: Record<string, unknown> = {
   ],
   cleanup_plan: {
     generation: 1,
+    elsewhere: [{ title: "Spotify", how: "Прибирай у Spotify: Налаштування → Сховище → Очистити кеш.", bytes: 3 * GB }],
     groups: [
       {
         group: "temp",

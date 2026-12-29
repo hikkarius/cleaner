@@ -67,7 +67,10 @@ export function closeProgramsHelps(left: Left[]): boolean {
 }
 
 /** The offer of the "can be cleaned" screen, as the Rust core's `clean::CleanupOffer`. */
-export type CleanupOffer = { generation: number; groups: CleanupGroup[] };
+export type CleanupOffer = { generation: number; groups: CleanupGroup[]; elsewhere: Elsewhere[] };
+
+/** A cache that its own program empties, and how, as the Rust core's `clean::Elsewhere`. */
+type Elsewhere = { title: string; how: string; bytes: number };
 
 /**
  * Why there is no offer: the drive was already cleaned since the scan (`rescan`), or the program
