@@ -22,6 +22,7 @@
   import DiskMap from "$lib/components/DiskMap.svelte";
   import DriveBar from "$lib/components/DriveBar.svelte";
   import FolderView from "$lib/components/FolderView.svelte";
+  import HistoryPanel from "$lib/components/HistoryPanel.svelte";
   import ItemMenu from "$lib/components/ItemMenu.svelte";
   import Overview from "$lib/components/Overview.svelte";
   import ScanStatus from "$lib/components/ScanStatus.svelte";
@@ -32,6 +33,7 @@
     map: "Карта диска",
     files: "Найбільші файли на",
     clean: "Що можна прибрати з",
+    history: "Історія прибирань",
   };
 
   let info = $state<AppInfo | null>(null);
@@ -162,7 +164,7 @@
       <p class="quiet">Дисків не видно. Їх показує лише вікно програми у Windows.</p>
     {:else}
       <header>
-        <h1 title={driveName(drive)}>{TITLES[view]} {driveLetter(drive)}</h1>
+        <h1 title={driveName(drive)}>{TITLES[view]}{view === "history" ? "" : ` ${driveLetter(drive)}`}</h1>
         {#each others as other (other.root)}
           <button type="button" class="btn" disabled={cleaning || stopping} title={driveName(other)} onclick={() => scan(other.root)}>
             {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
@@ -179,7 +181,9 @@
         <DriveBar {drive} categories={summary?.categories ?? null} />
       {/if}
 
-      {#if scanning}
+      {#if view === "history"}
+        <HistoryPanel />
+      {:else if scanning}
         <ScanStatus {root} {progress} fast={fast === true} {stopping} />
       {:else if !summary}
         <p role="status">{message}</p>

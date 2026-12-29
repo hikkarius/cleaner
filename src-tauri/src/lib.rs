@@ -12,6 +12,7 @@ use cleaner_core::elevation::{
     RelaunchError, is_elevated, relaunch_elevated, runs_as_signed_in_person,
 };
 use cleaner_core::fast_scan::scan_best;
+use cleaner_core::history::{self, Gone, Past, Record};
 use cleaner_core::opened::History;
 use cleaner_core::pick::{Picked, recycle_picked, refusal};
 use cleaner_core::scan::{
@@ -423,7 +424,7 @@ async fn recycle_items(
         };
         let total = chosen.len();
         let mut told: Option<Instant> = None;
-        recycle(
+        let mut outcome = recycle(
             &chosen,
             now_seconds(),
             &checks,
@@ -436,7 +437,9 @@ async fn recycle_items(
                 }
                 !worker.state::<Scans>().stop_cleanup.load(Ordering::SeqCst)
             },
-        )
+        );
+        remember(&worker, std::mem::take(&mut outcome.gone));
+        outcome
     })
     .await
     .map_err(|_| "failed".to_owned())
@@ -464,6 +467,7 @@ struct Remaining {
 /// `no_scan`, `other_user`, `failed`.
 #[tauri::command]
 async fn recycle_entry(
+    app: AppHandle,
     scans: State<'_, Scans>,
     folders: Vec<String>,
     name: String,
@@ -483,7 +487,14 @@ async fn recycle_entry(
         };
         recycle_picked(&picked, last.began, &checks, send_to_recycle_bin)?;
         let mut tree = last.tree.write().map_err(|_| Why::Changed)?;
-        tree.remove(&folders, &name);
+        let bytes = tree.remove(&folders, &name).unwrap_or(0);
+        remember(
+            &app,
+            vec![Gone {
+                path: picked.path,
+                bytes,
+            }],
+        );
         Ok(Remaining {
             bytes: tree.bytes,
             in_cloud: tree.in_cloud,
@@ -501,6 +512,30 @@ async fn recycle_entry(
         *plan = None;
     }
     result.map_err(|why| why.code().to_owned())
+}
+
+/// Where the history of clean-ups lies: `%LOCALAPPDATA%\ua.hikkarius.cleaner\history.jsonl`.
+fn history_file(app: &AppHandle) -> Option<std::path::PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join("history.jsonl"))
+}
+
+/// Writes down what has just gone. The things are already in the Recycle Bin, so a history that
+/// can't be written is no reason to tell the person the clean-up failed.
+fn remember(app: &AppHandle, gone: Vec<Gone>) {
+    if let (Some(file), Some(record)) = (history_file(app), Record::new(now_seconds(), gone)) {
+        let _ = history::add(&file, &record);
+    }
+}
+
+/// Past clean-ups, newest first.
+#[tauri::command]
+async fn past_cleanups(app: AppHandle) -> Past {
+    let file = history_file(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        file.map(|file| history::read(&file)).unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Shows one thing of the last scan in Windows Explorer. `false` when it could not.
@@ -612,6 +647,7 @@ pub fn run() {
             open_recycle_bin,
             recycle_entry,
             show_in_explorer,
+            past_cleanups,
             find_update,
             install_update,
             biggest_files

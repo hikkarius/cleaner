@@ -318,9 +318,9 @@ pub fn find_folder<'a>(tree: &'a FolderNode, path: &[String]) -> Option<&'a Fold
 
 impl FolderNode {
     /// Takes the thing called `name` out of the folder at `folders` below this one, and its sizes and
-    /// counts out of every folder on the way. `false` when there is no such thing.
-    pub fn remove(&mut self, folders: &[String], name: &str) -> bool {
-        self.take_out(folders, name).is_some()
+    /// counts out of every folder on the way. Returns its bytes; `None` when there is no such thing.
+    pub fn remove(&mut self, folders: &[String], name: &str) -> Option<u64> {
+        self.take_out(folders, name).map(|gone| gone[0])
     }
 
     /// The bytes, cloud bytes, files and folders that went.
@@ -737,12 +737,12 @@ mod tests {
         let dir = sample();
         let mut tree = scan(dir.path(), &ScanProgress::default()).expect("scans");
         let docs = ["docs".to_owned()];
-        assert!(!tree.remove(&docs, "nope"));
-        assert!(!tree.remove(&["nope".to_owned()], "b.txt"));
+        assert_eq!(tree.remove(&docs, "nope"), None);
+        assert_eq!(tree.remove(&["nope".to_owned()], "b.txt"), None);
         assert_eq!((tree.bytes, tree.file_count, tree.folder_count), (22, 3, 3));
-        assert!(tree.remove(&docs, "b.txt"));
+        assert_eq!(tree.remove(&docs, "b.txt"), Some(5));
         assert_eq!((tree.bytes, tree.file_count, tree.folder_count), (17, 2, 3));
-        assert!(tree.remove(&[], "docs"));
+        assert_eq!(tree.remove(&[], "docs"), Some(7));
         assert_eq!((tree.bytes, tree.file_count, tree.folder_count), (10, 1, 1));
         assert!(find_folder(&tree, &docs).is_none());
     }

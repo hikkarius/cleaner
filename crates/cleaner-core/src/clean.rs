@@ -8,6 +8,7 @@
 //! Bin, so all of it can be put back.
 
 use crate::classify::{Class, Kind, Safety, below_drive, classify, drive_of};
+use crate::history::Gone;
 use crate::scan::FolderNode;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -397,6 +398,9 @@ pub struct Outcome {
     /// Things now in the Recycle Bin.
     pub recycled: u64,
     pub recycled_bytes: u64,
+    /// The same things by name, for the history; the window does not need them.
+    #[serde(skip)]
+    pub gone: Vec<Gone>,
     /// Things left where they are, and why.
     pub left: Vec<Left>,
     /// Things never tried, because the person stopped the clean-up.
@@ -459,6 +463,10 @@ fn recycle_at(
             Ok(()) => {
                 outcome.recycled += 1;
                 outcome.recycled_bytes += candidate.bytes;
+                outcome.gone.push(Gone {
+                    path: candidate.path.clone(),
+                    bytes: candidate.bytes,
+                });
             }
             Err(why) => outcome.left.push(Left {
                 path: candidate.path.clone(),
@@ -1218,6 +1226,8 @@ mod tests {
         let outcome = fake.clean(&chosen, &mut sent);
         assert_eq!(sent, [fake.real(&old)]);
         assert_eq!((outcome.recycled, outcome.recycled_bytes), (1, 1));
+        assert_eq!(outcome.gone.len(), 1);
+        assert_eq!(outcome.gone[0].path, old);
         use Why::{Changed, NotAllowed};
         assert_eq!(
             reasons(&outcome),
