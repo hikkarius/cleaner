@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatBytes } from "$lib/format";
-  import type { ScanProgress } from "$lib/scan";
+  import { formatBytes } from "#lib/format.ts";
+  import type { ScanProgress } from "#lib/scan.ts";
 
   let {
     root,

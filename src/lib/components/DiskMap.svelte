@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { formatBytes } from "$lib/format";
-  import { loadEntries, type Entry, type Listing } from "$lib/scan";
-  import { squarify } from "$lib/treemap";
-  import type { At, Target } from "$lib/pick";
+  import { formatBytes } from "#lib/format.ts";
+  import { loadEntries, type Entry, type Listing } from "#lib/scan.ts";
+  import { squarify } from "#lib/treemap.ts";
+  import type { At, Target } from "#lib/pick.ts";
   import Breadcrumbs from "./Breadcrumbs.svelte";
-  import { CATEGORIES, categoryOf, type Category } from "$lib/categories";
-  import { SAFETY_LABELS } from "$lib/classes";
+  import { CATEGORIES, categoryOf, type Category } from "#lib/categories.ts";
+  import { SAFETY_LABELS } from "#lib/classes.ts";
 
   let {
     root,

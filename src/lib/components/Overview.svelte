@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { CATEGORIES, type Category } from "$lib/categories";
-  import type { CleanupOffer, NoOffer } from "$lib/cleanup";
-  import type { Drive } from "$lib/drives";
-  import { formatBytes } from "$lib/format";
-  import { cleanable, unseenBytes } from "$lib/overview";
-  import type { ScanSummary } from "$lib/scan";
+  import { CATEGORIES, type Category } from "#lib/categories.ts";
+  import type { CleanupOffer, NoOffer } from "#lib/cleanup.ts";
+  import type { Drive } from "#lib/drives.ts";
+  import { formatBytes } from "#lib/format.ts";
+  import { cleanable, unseenBytes } from "#lib/overview.ts";
+  import type { ScanSummary } from "#lib/scan.ts";
   import Icon from "./Icon.svelte";
 
   let {

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
-  import { formatBytes } from "$lib/format";
-  import type { Leftovers } from "$lib/leftovers.svelte";
+  import { formatBytes } from "#lib/format.ts";
+  import type { Leftovers } from "#lib/leftovers.svelte.ts";
 
   let { state: left, fast }: { state: Leftovers; /** The program has administrator rights. */ fast: boolean } = $props();
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatBytes } from "$lib/format";
-  import { formatDate } from "$lib/scan";
+  import { formatBytes } from "#lib/format.ts";
+  import { formatDate } from "#lib/scan.ts";
   import {
     cancelCleanup,
     chosenItems,
@@ -19,7 +19,7 @@
     type CleanupOffer,
     type NoOffer,
     type Outcome,
-  } from "$lib/cleanup";
+  } from "#lib/cleanup.ts";
 
   let {
     offer,

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { formatBytes } from "$lib/format";
-  import { formatWhen, loadPast, things, times, type Past } from "$lib/history";
+  import { formatBytes } from "#lib/format.ts";
+  import { formatWhen, loadPast, things, times, type Past } from "#lib/history.ts";
   import Icon from "./Icon.svelte";
 
   let past = $state<Past | null | undefined>(undefined);

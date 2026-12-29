@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { formatBytes } from "$lib/format";
-  import { cloudNote, joinPath, loadEntries, type Entry, type Listing } from "$lib/scan";
-  import { folderOpenedLine, openedLine } from "$lib/opened";
-  import type { At, Target } from "$lib/pick";
+  import { formatBytes } from "#lib/format.ts";
+  import { cloudNote, joinPath, loadEntries, type Entry, type Listing } from "#lib/scan.ts";
+  import { folderOpenedLine, openedLine } from "#lib/opened.ts";
+  import type { At, Target } from "#lib/pick.ts";
   import Breadcrumbs from "./Breadcrumbs.svelte";
   import MoreButton from "./MoreButton.svelte";
   import SafetyMark from "./SafetyMark.svelte";

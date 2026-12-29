@@ -1,15 +1,15 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { loadAppInfo, type AppInfo } from "$lib/app-info";
-  import type { Category } from "$lib/categories";
-  import { loadCleanup, type CleanupOffer, type NoOffer } from "$lib/cleanup";
-  import { driveLetter, driveName, loadDrives, type Drive } from "$lib/drives";
-  import { DuplicateSearch } from "$lib/duplicates.svelte";
-  import { loadFastMode } from "$lib/fast-mode";
-  import { formatBytes } from "$lib/format";
-  import { Leftovers } from "$lib/leftovers.svelte";
-  import { findUpdate, installUpdate, rememberTry, triedBefore } from "$lib/update";
-  import { firstDrive } from "$lib/overview";
+  import { loadAppInfo, type AppInfo } from "#lib/app-info.ts";
+  import type { Category } from "#lib/categories.ts";
+  import { loadCleanup, type CleanupOffer, type NoOffer } from "#lib/cleanup.ts";
+  import { driveLetter, driveName, loadDrives, type Drive } from "#lib/drives.ts";
+  import { DuplicateSearch } from "#lib/duplicates.svelte.ts";
+  import { loadFastMode } from "#lib/fast-mode.ts";
+  import { formatBytes } from "#lib/format.ts";
+  import { Leftovers } from "#lib/leftovers.svelte.ts";
+  import { findUpdate, installUpdate, rememberTry, triedBefore } from "#lib/update.ts";
+  import { firstDrive } from "#lib/overview.ts";
   import {
     cancelScan,
     failureMessage,
@@ -19,19 +19,19 @@
     startScan,
     type ScanProgress,
     type ScanSummary,
-  } from "$lib/scan";
-  import BiggestFiles from "$lib/components/BiggestFiles.svelte";
-  import CleanupPanel from "$lib/components/CleanupPanel.svelte";
-  import DiskMap from "$lib/components/DiskMap.svelte";
-  import DriveBar from "$lib/components/DriveBar.svelte";
-  import DuplicatesPanel from "$lib/components/DuplicatesPanel.svelte";
-  import FolderView from "$lib/components/FolderView.svelte";
-  import HistoryPanel from "$lib/components/HistoryPanel.svelte";
-  import ItemMenu from "$lib/components/ItemMenu.svelte";
-  import Overview from "$lib/components/Overview.svelte";
-  import LeftoversCard from "$lib/components/LeftoversCard.svelte";
-  import ScanStatus from "$lib/components/ScanStatus.svelte";
-  import Sidebar, { type View } from "$lib/components/Sidebar.svelte";
+  } from "#lib/scan.ts";
+  import BiggestFiles from "#lib/components/BiggestFiles.svelte";
+  import CleanupPanel from "#lib/components/CleanupPanel.svelte";
+  import DiskMap from "#lib/components/DiskMap.svelte";
+  import DriveBar from "#lib/components/DriveBar.svelte";
+  import DuplicatesPanel from "#lib/components/DuplicatesPanel.svelte";
+  import FolderView from "#lib/components/FolderView.svelte";
+  import HistoryPanel from "#lib/components/HistoryPanel.svelte";
+  import ItemMenu from "#lib/components/ItemMenu.svelte";
+  import Overview from "#lib/components/Overview.svelte";
+  import LeftoversCard from "#lib/components/LeftoversCard.svelte";
+  import ScanStatus from "#lib/components/ScanStatus.svelte";
+  import Sidebar, { type View } from "#lib/components/Sidebar.svelte";
 
   const TITLES: Record<View, string> = {
     home: "Диск",

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { CATEGORIES, type CategoryTotal } from "$lib/categories";
-  import { usedPercent, type Drive } from "$lib/drives";
-  import { formatBytes } from "$lib/format";
-  import { barShares, unseenBytes } from "$lib/overview";
+  import { CATEGORIES, type CategoryTotal } from "#lib/categories.ts";
+  import { usedPercent, type Drive } from "#lib/drives.ts";
+  import { formatBytes } from "#lib/format.ts";
+  import { barShares, unseenBytes } from "#lib/overview.ts";
 
   let { drive, categories }: { drive: Drive; /** Null until the drive is scanned. */ categories: CategoryTotal[] | null } =
     $props();

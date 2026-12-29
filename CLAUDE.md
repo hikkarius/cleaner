@@ -18,6 +18,7 @@
 - `src-tauri/` — вікно Tauri. Лише передає команди в ядро й відповіді назад. Логіки тут не тримаємо.
 - `src/` — інтерфейс: SvelteKit (Svelte 5, TypeScript), односторінковий (adapter-static). `src/lib/` — спільний код.
 - `tests/` — перевірки цілого проєкту (наприклад, що версія однакова скрізь).
+- `e2e/` — перевірки екранів у браузері (Playwright): Rust підмінено, справжні файли не чіпаються.
 
 ## Правила безпеки (не порушувати ніколи)
 
@@ -44,7 +45,7 @@
 ## Перевірки (ті самі, що в CI)
 
 ```
-npm run check && npm test && npm run knip
+npm run check && npm test && npm run knip && npm run e2e
 cargo fmt --all --check
 cargo clippy --workspace --all-targets
 cargo test --workspace

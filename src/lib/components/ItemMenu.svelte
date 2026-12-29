@@ -1,9 +1,9 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { openRecycleBin } from "$lib/cleanup";
-  import { formatBytes } from "$lib/format";
-  import { menuPlace, recycleEntry, REFUSALS, showInExplorer, type At, type Target } from "$lib/pick";
-  import { joinPath, type ScanSummary } from "$lib/scan";
+  import { openRecycleBin } from "#lib/cleanup.ts";
+  import { formatBytes } from "#lib/format.ts";
+  import { menuPlace, recycleEntry, REFUSALS, showInExplorer, type At, type Target } from "#lib/pick.ts";
+  import { joinPath, type ScanSummary } from "#lib/scan.ts";
 
   let {
     root,
