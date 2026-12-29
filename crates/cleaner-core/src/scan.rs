@@ -12,7 +12,7 @@ use crate::in_use::InUse;
 use crate::opened::{History, Opened};
 use crate::pick::{Refusal, around, marked, refusal};
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -278,7 +278,7 @@ pub struct ScanSummary {
 }
 
 /// How a scan read the drive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ScanMethod {
     /// The drive's table of files, read directly (`fast_scan`, needs administrator rights).

@@ -5,6 +5,7 @@
   import { formatBytes } from "#lib/format.ts";
   import { cleanable, unseenBytes } from "#lib/overview.ts";
   import type { ScanSummary } from "#lib/scan.ts";
+  import ChangesCard from "./ChangesCard.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -12,8 +13,10 @@
     summary,
     offer,
     moved,
+    removed,
     onclean,
     oncategory,
+    onopen,
   }: {
     drive: Drive | undefined;
     summary: ScanSummary;
@@ -21,8 +24,12 @@
     offer: CleanupOffer | NoOffer | null | undefined;
     /** What went to the Recycle Bin since the scan: still taken, but no longer in its groups. */
     moved: number;
+    /** How many things went to the Recycle Bin by hand since the scan. */
+    removed: number;
     onclean: () => void;
     oncategory: (category: Category) => void;
+    /** Opens the folder on the map's list. */
+    onopen: (folders: string[]) => void;
   } = $props();
 
   /** Less than this unseen is not worth a line: the drive changes while it is read. */
@@ -62,6 +69,8 @@
     </button>
   </section>
 {/if}
+
+<ChangesCard root={summary.root} {removed} {onopen} />
 
 {#if summary.categories.length === 0}
   <p class="quiet">Тут нічого не займає місця.</p>

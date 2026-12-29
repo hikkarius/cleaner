@@ -2,6 +2,7 @@
 
 use cleaner_core::AppInfo;
 use cleaner_core::categories::{Category, CategoryTotal, category_totals};
+use cleaner_core::changes::{self, Changes, Sizes};
 use cleaner_core::classify::{below_drive, classify, drive_of};
 use cleaner_core::clean::{
     Candidate, Checks, CleanupOffer, Outcome, Why, elsewhere, plan, recycle, summarize,
@@ -21,8 +22,8 @@ use cleaner_core::opened::History;
 use cleaner_core::personal::{self, Choices, Personal, Theme};
 use cleaner_core::pick::{Picked, around, recycle_picked, refusal};
 use cleaner_core::scan::{
-    FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
-    largest_files, list_entries,
+    FileHit, FolderNode, Listing, Place, ScanError, ScanMethod, ScanProgress, ScanSummary,
+    find_folder, largest_files, list_entries,
 };
 use cleaner_core::stale;
 use std::path::{Path, PathBuf};
@@ -80,6 +81,8 @@ struct LastScan {
     profile: Option<String>,
     /// When the scan began, seconds since 1970.
     began: u64,
+    /// The sizes of an earlier scan, to tell what has grown since.
+    earlier: Option<Sizes>,
     /// The equal files found last; only these can go through `recycle_duplicates`.
     twins: Mutex<Arc<Vec<Twins>>>,
     /// The personal folders, looked for when first asked and again after a change.
@@ -262,6 +265,7 @@ async fn start_scan(
     match result {
         Ok(Ok(((tree, method), history, in_use, totals))) => {
             let (drive, base) = (drive_of(&root), below_drive(&root));
+            let earlier = compared(&app, &root, began, method, &tree);
             let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method, totals);
             if let Ok(mut last) = scans.last.lock() {
                 *last = Some(Arc::new(LastScan {
@@ -272,6 +276,7 @@ async fn start_scan(
                     in_use,
                     profile: own_profile(),
                     began,
+                    earlier,
                     twins: Mutex::default(),
                     personal: Mutex::default(),
                 }));
@@ -355,6 +360,37 @@ async fn biggest_files(
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
         Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
+}
+
+/// The earlier scan to compare this one with, if any; this one is written down for the next. A file that
+/// can't be written only means there is nothing to compare with next time.
+fn compared(
+    app: &AppHandle,
+    root: &str,
+    at: u64,
+    method: ScanMethod,
+    tree: &FolderNode,
+) -> Option<Sizes> {
+    let file = data_file(app, SIZES)?;
+    let now = Sizes::of(root, at, method, tree);
+    let earlier = changes::earlier(&file, &now);
+    let _ = changes::keep(&file, &now);
+    earlier
+}
+
+/// What grew and shrank since an earlier scan; nothing when there is none to compare with. Errors:
+/// `no_scan`, `failed`.
+#[tauri::command]
+async fn what_changed(scans: State<'_, Scans>) -> Result<Option<Changes>, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        let base = last.place(&last.base);
+        let earlier = last.earlier.as_ref();
+        Ok(earlier.map(|old| changes::changes(&tree, &base, old)))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -747,6 +783,7 @@ async fn recycle_duplicates(
 /// The past clean-ups, and what the person said about personal folders.
 const HISTORY: &str = "history.jsonl";
 const PERSONAL: &str = "personal.jsonl";
+const SIZES: &str = "sizes.jsonl";
 
 /// Where the program keeps the file `name`: in `%LOCALAPPDATA%\ua.hikkarius.cleaner`.
 fn data_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
@@ -1058,6 +1095,7 @@ pub fn run() {
             open_folder,
             old_things,
             crowded_folders,
+            what_changed,
             personal_folders,
             personal_theme,
             set_personal,

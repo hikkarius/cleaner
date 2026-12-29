@@ -176,6 +176,16 @@ const ANSWERS: Record<string, unknown> = {
       old(["Films"], "film.mkv", 2, false),
     ],
   },
+  what_changed: {
+    since: NOW - 7 * DAY,
+    by: 11.4 * GB,
+    folders: [
+      { folders: ["Users", "a", "Videos"], by: 8.2 * GB, bytes: 96 * GB, gone: false },
+      { folders: ["Users", "a", "Downloads"], by: 3.1 * GB, bytes: 14 * GB, gone: false },
+      { folders: ["Backup"], by: -2 * GB, bytes: 0, gone: true },
+      { folders: ["Games", "Counter-Strike 2"], by: 1.4 * GB, bytes: 62 * GB, gone: false },
+    ],
+  },
   crowded_folders: [
     {
       folders: ["Users", "a", "Pictures"],

@@ -148,6 +148,12 @@
     view = wanted;
   }
 
+  function openOnMap(folders: string[]) {
+    path = folders;
+    asList = true;
+    view = "map";
+  }
+
   /** Things went to the Recycle Bin, and `remaining` is what the disk holds now. */
   function afterMove(bytes: number, remaining: Partial<ScanSummary>) {
     if (summary) summary = { ...summary, ...remaining };
@@ -221,6 +227,8 @@
           {summary}
           {offer}
           {moved}
+          {removed}
+          onopen={openOnMap}
           onclean={() => show("clean")}
           oncategory={(chosen) => {
             crowded = false;
@@ -257,11 +265,7 @@
             bind:category
             {removed}
             onmenu={(target, at) => menu?.open(target, at)}
-            onopen={(folders) => {
-              path = folders;
-              asList = true;
-              view = "map";
-            }}
+            onopen={openOnMap}
           />
         {/if}
       {:else if view === "old"}
