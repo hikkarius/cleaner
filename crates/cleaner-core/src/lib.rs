@@ -11,6 +11,7 @@ pub mod duplicates;
 pub mod elevation;
 pub mod fast_scan;
 pub mod history;
+pub mod leftovers;
 pub mod opened;
 pub mod pick;
 pub mod scan;

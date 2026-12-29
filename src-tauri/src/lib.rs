@@ -14,6 +14,7 @@ use cleaner_core::elevation::{
 };
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::history::{self, Gone, Past, Record};
+use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
 use cleaner_core::pick::{Picked, recycle_picked, refusal};
 use cleaner_core::scan::{
@@ -697,6 +698,58 @@ fn reveal(_path: &str) -> bool {
     false
 }
 
+/// Asks Windows how much old updates take. Needs administrator rights and up to a few minutes.
+#[tauri::command]
+async fn look_at_leftovers() -> Result<Store, Failure> {
+    tauri::async_runtime::spawn_blocking(windows_store::look)
+        .await
+        .map_err(|_| Failure::Failed)?
+}
+
+/// Lets Windows clean up after its updates and looks again. Sends the percent done as
+/// `leftovers-progress` events. It can't be stopped: Windows should finish what it began.
+#[tauri::command]
+async fn clean_leftovers(app: AppHandle) -> Result<Store, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        windows_store::clean(&mut |percent| {
+            let _ = app.emit("leftovers-progress", percent);
+        })?;
+        windows_store::look()
+    })
+    .await
+    .map_err(|_| Failure::Failed)?
+}
+
+#[cfg(windows)]
+use cleaner_core::leftovers as windows_store;
+
+/// Outside Windows there is no component store.
+#[cfg(not(windows))]
+mod windows_store {
+    use super::{Failure, Store};
+
+    pub fn look() -> Result<Store, Failure> {
+        Err(Failure::Failed)
+    }
+
+    pub fn clean(_heard: &mut dyn FnMut(f64)) -> Result<(), Failure> {
+        Err(Failure::Failed)
+    }
+}
+
+/// Opens Windows' own page on freeing space.
+#[tauri::command]
+fn open_storage_settings() -> bool {
+    #[cfg(windows)]
+    {
+        cleaner_core::clean::open_storage_settings()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// Opens the Recycle Bin in Windows. The program itself never empties it.
 #[tauri::command]
 async fn open_recycle_bin() -> bool {
@@ -784,6 +837,9 @@ pub fn run() {
             recycle_entry,
             show_in_explorer,
             past_cleanups,
+            look_at_leftovers,
+            clean_leftovers,
+            open_storage_settings,
             find_duplicates,
             cancel_duplicates,
             recycle_duplicates,

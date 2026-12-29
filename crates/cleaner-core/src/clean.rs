@@ -635,7 +635,14 @@ pub fn to_recycle_bin(path: &Path) -> Result<(), Why> {
 /// `false` when Windows could not.
 #[cfg(windows)]
 pub fn open_recycle_bin() -> bool {
-    bin::open()
+    bin::open(windows_core::w!("shell:RecycleBinFolder"))
+}
+
+/// Opens Windows' own advice on freeing space (Settings → System → Storage), where a previous Windows
+/// and downloaded updates can be removed. `false` when Windows could not.
+#[cfg(windows)]
+pub fn open_storage_settings() -> bool {
+    bin::open(windows_core::w!("ms-settings:storagerecommendations"))
 }
 
 #[cfg(windows)]
@@ -784,18 +791,9 @@ mod bin {
         }
     }
 
-    pub(super) fn open() -> bool {
+    pub(super) fn open(what: PCWSTR) -> bool {
         // SAFETY: every string is a constant; Windows says success with a number above 32.
-        let opened = unsafe {
-            ShellExecuteW(
-                None,
-                w!("open"),
-                w!("shell:RecycleBinFolder"),
-                None,
-                None,
-                SW_SHOWNORMAL,
-            )
-        };
+        let opened = unsafe { ShellExecuteW(None, w!("open"), what, None, None, SW_SHOWNORMAL) };
         opened.0 as usize > 32
     }
 

@@ -7,6 +7,7 @@
   import { DuplicateSearch } from "$lib/duplicates.svelte";
   import { loadFastMode } from "$lib/fast-mode";
   import { formatBytes } from "$lib/format";
+  import { Leftovers } from "$lib/leftovers.svelte";
   import { findUpdate, installUpdate, rememberTry, triedBefore } from "$lib/update";
   import { firstDrive } from "$lib/overview";
   import {
@@ -28,6 +29,7 @@
   import HistoryPanel from "$lib/components/HistoryPanel.svelte";
   import ItemMenu from "$lib/components/ItemMenu.svelte";
   import Overview from "$lib/components/Overview.svelte";
+  import LeftoversCard from "$lib/components/LeftoversCard.svelte";
   import ScanStatus from "$lib/components/ScanStatus.svelte";
   import Sidebar, { type View } from "$lib/components/Sidebar.svelte";
 
@@ -71,6 +73,7 @@
   let moved = $state(0);
   /** Kept here, so the search goes on while the person looks at another screen. */
   const twins = new DuplicateSearch();
+  const leftovers = new Leftovers();
   /** The drive to scan as soon as the running scan stops. */
   let next: string | null = null;
 
@@ -168,7 +171,7 @@
 </script>
 
 <div class="app">
-  <Sidebar {view} {fast} busy={cleaning || updating !== null} {newer} onview={show} onupdate={update} />
+  <Sidebar {view} {fast} busy={cleaning || updating !== null || leftovers.cleaning} {newer} onview={show} onupdate={update} />
   <main>
     {#if updating}
       <h1>Оновлюю до {updating}</h1>
@@ -252,6 +255,9 @@
         />
       {:else}
         <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
+        {#if driveLetter(drive) === "C:" && !cleaning}
+          <LeftoversCard state={leftovers} fast={fast === true} />
+        {/if}
       {/if}
     {/if}
     <ItemMenu
