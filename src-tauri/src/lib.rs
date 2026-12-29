@@ -6,6 +6,7 @@ use cleaner_core::classify::{below_drive, classify, drive_of};
 use cleaner_core::clean::{
     Candidate, Checks, CleanupOffer, Outcome, Why, elsewhere, plan, recycle, summarize,
 };
+use cleaner_core::crowded::{self, Crowded};
 use cleaner_core::drives::Drive;
 use cleaner_core::drives::is_fixed;
 use cleaner_core::duplicates::{self, Found, SameSize, Search, Twins, recycle_copies};
@@ -354,6 +355,18 @@ async fn biggest_files(
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
         Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
+}
+
+/// The folders with thousands of small files. Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn crowded_folders(scans: State<'_, Scans>) -> Result<Vec<Crowded>, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        Ok(crowded::find(&tree, &last.place(&last.base)))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -1044,6 +1057,7 @@ pub fn run() {
             show_in_explorer,
             open_folder,
             old_things,
+            crowded_folders,
             personal_folders,
             personal_theme,
             set_personal,

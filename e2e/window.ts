@@ -176,6 +176,17 @@ const ANSWERS: Record<string, unknown> = {
       old(["Films"], "film.mkv", 2, false),
     ],
   },
+  crowded_folders: [
+    {
+      folders: ["Users", "a", "Pictures"],
+      name: "Іконки",
+      small_files: 48_211,
+      small_bytes: 0.4 * GB,
+      bytes: 1.2 * GB,
+      what: "Твої файли.",
+      refusal: null,
+    },
+  ],
   personal_theme: null,
   choose_folder: ["Users", "a", "Downloads", "Уроки"],
   add_personal: "tutoring",

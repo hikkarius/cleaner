@@ -6,6 +6,7 @@ use serde::Serialize;
 pub mod categories;
 pub mod classify;
 pub mod clean;
+pub mod crowded;
 pub mod drives;
 pub mod duplicates;
 pub mod elevation;
