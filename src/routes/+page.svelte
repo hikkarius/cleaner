@@ -30,6 +30,7 @@
   import ItemMenu from "#lib/components/ItemMenu.svelte";
   import Overview from "#lib/components/Overview.svelte";
   import LeftoversCard from "#lib/components/LeftoversCard.svelte";
+  import OldPanel from "#lib/components/OldPanel.svelte";
   import PersonalPanel from "#lib/components/PersonalPanel.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
   import Sidebar, { type View } from "#lib/components/Sidebar.svelte";
@@ -38,6 +39,7 @@
     home: "Диск",
     map: "Карта диска",
     files: "Найбільші файли на",
+    old: "Давно не відкривав на",
     personal: "Особисте на",
     clean: "Що можна прибрати з",
     twins: "Однакові файли на",
@@ -250,6 +252,8 @@
             view = "map";
           }}
         />
+      {:else if view === "old"}
+        <OldPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "personal"}
         <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "twins"}
@@ -318,31 +322,5 @@
 
   .foot {
     margin-top: auto;
-  }
-
-  .switch {
-    align-self: flex-start;
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 12px;
-    background: var(--track);
-  }
-
-  .switch button {
-    min-height: 38px;
-    padding: 0 20px;
-    border: 0;
-    border-radius: 9px;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .switch button[aria-pressed="true"] {
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 600;
   }
 </style>

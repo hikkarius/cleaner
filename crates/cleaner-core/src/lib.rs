@@ -17,6 +17,7 @@ pub mod opened;
 pub mod personal;
 pub mod pick;
 pub mod scan;
+pub mod stale;
 
 /// What the window shows about the program itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

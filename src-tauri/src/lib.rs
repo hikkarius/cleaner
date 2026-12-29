@@ -23,6 +23,7 @@ use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
     largest_files, list_entries,
 };
+use cleaner_core::stale;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -352,6 +353,29 @@ async fn biggest_files(
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
         Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
+}
+
+/// What was neither opened nor changed for `days` days. Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn old_things(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    days: u32,
+) -> Result<stale::Found, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let personal = last.personal(&app).ok_or("failed")?;
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        let before = now_seconds().saturating_sub(u64::from(days) * 24 * 60 * 60);
+        Ok(stale::find(
+            &tree,
+            &last.place(&last.base),
+            &personal,
+            before,
+        ))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -1016,6 +1040,7 @@ pub fn run() {
             recycle_entry,
             show_in_explorer,
             open_folder,
+            old_things,
             personal_folders,
             personal_theme,
             set_personal,

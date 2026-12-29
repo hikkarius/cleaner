@@ -1,6 +1,6 @@
 import { answerWith, callsOf, expect, FILM, SPARE, test } from "./window.ts";
 
-const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
+const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Давно не відкривав", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
 
 for (const theme of ["dark", "light"]) {
   // The smallest window the program allows, and a big screen.
@@ -91,4 +91,16 @@ test("a folder is added to the personal ones", async ({ window }) => {
   await window.getByRole("button", { name: "Додати папку до особистого" }).click();
   await expect(window.getByText("Додано: Репетиторство")).toBeVisible();
   expect((await callsOf(window, "add_personal"))[0][1]).toEqual({ folders: ["Users", "a", "Downloads", "Уроки"] });
+});
+
+test("what was not opened for long is looked for by age", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Давно не відкривав" }).click();
+  await expect(window.getByText("пам'ятає відкриття лише з")).toBeVisible();
+  await window.getByRole("button", { name: "Пів року" }).click();
+  await expect(window.getByText("Дата приблизна")).toBeVisible();
+  expect((await callsOf(window, "old_things")).map(([, args]) => args.days)).toEqual([365, 182]);
+  await window.getByRole("button", { name: "Відкрити: Стара система" }).click();
+  expect((await callsOf(window, "open_folder"))[0][1]).toMatchObject({ name: "Стара система" });
+  await window.getByRole("button", { name: "Дії: Стара система" }).click();
+  await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
 });
