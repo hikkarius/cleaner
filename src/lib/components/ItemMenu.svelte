@@ -25,10 +25,15 @@
 
   let path = $derived(target ? joinPath(root, [...target.folders, target.name]) : "");
 
+  /** Whether a mouse button, a pen or a finger is down now. */
+  let pressed = false;
+
   /** Opens the menu for `of`, near `at`. */
   export async function open(of: Target, at: At) {
     target = of;
     await tick();
+    // The end of a press closes any menu opened during it, so the menu waits for that end.
+    if (pressed) await new Promise<void>((done) => addEventListener("pointerup", () => setTimeout(done), { once: true }));
     if (!menu) return;
     menu.showPopover();
     place = menuPlace(at, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: innerWidth, h: innerHeight });
@@ -87,6 +92,12 @@
     onremoved(going, answer);
   }
 </script>
+
+<svelte:window
+  onpointerdowncapture={() => (pressed = true)}
+  onpointerupcapture={() => (pressed = false)}
+  onpointercancelcapture={() => (pressed = false)}
+/>
 
 <div bind:this={menu} popover="auto" role="menu" tabindex="-1" {onkeydown} style:left="{place.x}px" style:top="{place.y}px">
   <button type="button" role="menuitem" onclick={reveal}>Показати в Провіднику</button>
