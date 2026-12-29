@@ -1,6 +1,6 @@
-import { callsOf, expect, FILM, SPARE, test } from "./window.ts";
+import { answerWith, callsOf, expect, FILM, SPARE, test } from "./window.ts";
 
-const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Можна прибрати", "Однакові файли", "Історія"];
+const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
 
 for (const theme of ["dark", "light"]) {
   // The smallest window the program allows, and a big screen.
@@ -60,4 +60,35 @@ test("a part of Windows can't be picked, and the menu says so", async ({ window 
   await window.getByRole("button", { name: "Windows", exact: false }).first().click({ button: "right" });
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
   await expect(window.getByRole("menuitem", { name: "Показати в Провіднику" })).toBeEnabled();
+});
+
+test("personal folders open, change their theme and are never moved unseen", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Особисте" }).click();
+  await expect(window.getByText("OneDrive › Робочий стіл")).toBeVisible();
+  await window.getByRole("button", { name: "Відкрити папку Курсова" }).click();
+  expect((await callsOf(window, "open_folder"))[0][1]).toEqual({ folders: ["Users", "a", "Documents"], name: "Курсова" });
+
+  await answerWith(window, "personal_theme", "study");
+  await window.setViewportSize({ width: 960, height: 640 });
+  await window.getByRole("button", { name: "Дії: Курсова" }).click();
+  await window.getByRole("menuitem", { name: "Змінити тему…" }).click();
+  // The menu grew, and all of it is still in the window.
+  await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeInViewport({ ratio: 1 });
+  await window.getByRole("menuitemradio", { name: "Репетиторство" }).click();
+  expect((await callsOf(window, "set_personal"))[0][1]).toMatchObject({ name: "Курсова", theme: "tutoring" });
+
+  await window.getByRole("button", { name: "Дії: Курсова" }).click();
+  await window.getByRole("menuitem", { name: "Перемістити в Кошик…" }).click();
+  const move = window.getByRole("dialog").getByRole("button", { name: "Перемістити в Кошик" });
+  await expect(move).toBeDisabled();
+  await window.getByRole("checkbox", { name: "Я переглянув" }).check();
+  await move.click();
+  expect((await callsOf(window, "recycle_entry"))[0][1]).toMatchObject({ name: "Курсова", reviewed: true });
+});
+
+test("a folder is added to the personal ones", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Особисте" }).click();
+  await window.getByRole("button", { name: "Додати папку до особистого" }).click();
+  await expect(window.getByText("Додано: Репетиторство")).toBeVisible();
+  expect((await callsOf(window, "add_personal"))[0][1]).toEqual({ folders: ["Users", "a", "Downloads", "Уроки"] });
 });

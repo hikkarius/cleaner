@@ -30,6 +30,18 @@ const twin = (path: string, keep: boolean) => ({
   modified: NOW - 50 * DAY,
   opened: null,
   keep,
+  personal: false,
+});
+
+const personal = (folders: string[], name: string, gb: number, refusal: string | null = null) => ({
+  folders,
+  name,
+  bytes: gb * GB,
+  in_cloud: 0,
+  counts: { documents: 127, tables: 9, slides: 23, photos: 0, videos: 0 },
+  loose: false,
+  opened: { at: NOW - 3 * DAY, source: "recent" },
+  refusal,
 });
 
 export const FILM = String.raw`C:\Users\a\Videos\Стрім.mp4`;
@@ -121,6 +133,29 @@ const ANSWERS: Record<string, unknown> = {
       },
     ],
   },
+  personal_folders: [
+    {
+      theme: "study",
+      bytes: 6 * GB,
+      in_cloud: 0,
+      counts: { documents: 254, tables: 18, slides: 46, photos: 0, videos: 0 },
+      folders: [
+        personal(["Users", "a", "OneDrive", "Рабочий стол"], "Університет", 5, "cloud"),
+        personal(["Users", "a", "Documents"], "Курсова", 1),
+      ],
+    },
+    {
+      theme: "documents",
+      bytes: GB,
+      in_cloud: 0,
+      counts: { documents: 12, tables: 1, slides: 0, photos: 0, videos: 0 },
+      folders: [{ ...personal(["Users", "a"], "Documents", 1, "main_folder"), loose: true }],
+    },
+  ],
+  personal_theme: null,
+  choose_folder: ["Users", "a", "Downloads", "Уроки"],
+  add_personal: "tutoring",
+  open_folder: true,
   recycle_items: { recycled: 1, recycled_bytes: 9 * GB, not_reached: 0, left: [] },
   recycle_entry: { bytes: 412 * GB, in_cloud: 0, file_count: 812_000, folder_count: 140_000, categories },
   find_duplicates: {
@@ -149,6 +184,13 @@ type Call = [command: string, args: Record<string, unknown>];
 export const callsOf = (page: Page, command: string) =>
   page.evaluate((c) => (window as unknown as { calls: Call[] }).calls.filter(([name]) => name === c), command);
 
+/** Has the Rust side answer `command` with `answer` from now on. */
+export const answerWith = (page: Page, command: string, answer: unknown) =>
+  page.evaluate(([c, a]) => ((window as unknown as { answers: Record<string, unknown> }).answers[c as string] = a), [
+    command,
+    answer,
+  ]);
+
 /** A page where the program has started and scanned the disk; any error on it fails the test. */
 export const test = base.extend<{ window: Page }>({
   window: async ({ page }, use) => {
@@ -160,6 +202,7 @@ export const test = base.extend<{ window: Page }>({
       let last = 0;
       Object.assign(window, {
         calls,
+        answers,
         __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
         __TAURI_INTERNALS__: {
           metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },

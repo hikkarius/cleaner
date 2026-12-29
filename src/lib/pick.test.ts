@@ -14,17 +14,19 @@ describe("recycleEntry", () => {
   it("names the thing by its place in the scan and returns what remains", async () => {
     const remaining = { bytes: 1, in_cloud: 0, file_count: 1, folder_count: 0, categories: [] };
     invoke.mockResolvedValue(remaining);
-    await expect(recycleEntry(film)).resolves.toEqual(remaining);
-    expect(invoke).toHaveBeenCalledWith("recycle_entry", { folders: ["Films"], name: "a.mkv" });
+    await expect(recycleEntry(film, false)).resolves.toEqual(remaining);
+    expect(invoke).toHaveBeenCalledWith("recycle_entry", { folders: ["Films"], name: "a.mkv", reviewed: false });
   });
 
   it("says why the thing stayed", async () => {
     invoke.mockRejectedValue("no_room");
-    await expect(recycleEntry(film)).resolves.toContain("Не вміщаються в Кошик");
+    await expect(recycleEntry(film, false)).resolves.toContain("Не вміщаються в Кошик");
     invoke.mockRejectedValue("other_user");
-    await expect(recycleEntry(film)).resolves.toContain("іншого облікового запису");
+    await expect(recycleEntry(film, false)).resolves.toContain("іншого облікового запису");
+    invoke.mockRejectedValue("personal");
+    await expect(recycleEntry(film, false)).resolves.toContain("особисте");
     invoke.mockRejectedValue("no_scan");
-    await expect(recycleEntry(film)).resolves.toContain("Проскануй");
+    await expect(recycleEntry(film, false)).resolves.toContain("Проскануй");
   });
 });
 

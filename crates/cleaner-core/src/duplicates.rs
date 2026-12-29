@@ -10,6 +10,7 @@ use crate::classify::{Kind, below_drive, classify};
 use crate::clean::{Checks, Left, Outcome, Why, is_link, still_there};
 use crate::history::Gone;
 use crate::opened::Opened;
+use crate::personal::Personal;
 use crate::pick::{part_of, refusal};
 use crate::scan::{FolderNode, Place};
 use rayon::prelude::*;
@@ -41,6 +42,8 @@ pub struct Twin {
     pub opened: Option<Opened>,
     /// The one of its group to keep, if the person asks the program to mark the rest.
     pub keep: bool,
+    /// In a personal folder, so the program never marks it by itself; set by [`Found::note_personal`].
+    pub personal: bool,
 }
 
 /// Files with the same contents.
@@ -60,6 +63,15 @@ pub struct Found {
     pub groups: Vec<Twins>,
     /// How many smaller groups are not shown.
     pub hidden_groups: u64,
+}
+
+impl Found {
+    /// Notes which files lie in the person's own folders.
+    pub fn note_personal(&mut self, personal: &Personal) {
+        for file in self.groups.iter_mut().flat_map(|g| &mut g.files) {
+            file.personal = personal.theme_of(&file.path, false).is_some();
+        }
+    }
 }
 
 /// How far a running search has got, and the way to stop it.
@@ -175,6 +187,7 @@ fn collect(
                 name: file.name.clone(),
                 modified: file.modified,
                 keep: false,
+                personal: false,
             });
         }
     }

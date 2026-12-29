@@ -134,7 +134,7 @@
         <button
           type="button"
           class="btn"
-          title="У кожній групі лишає старішу копію, а ту, що в Завантаженнях чи на робочому столі, позначає"
+          title="У кожній групі лишає старішу копію, а ту, що в Завантаженнях чи на робочому столі, позначає. Особистого не позначає"
           onclick={() => (search.chosen = spareCopies(groups))}
         >
           Позначити зайві
@@ -166,7 +166,7 @@
                   />
                   <span class="path">{file.path}</span>
                 </label>
-                <span class="quiet">{openedLine(file.opened, file.modified, now)}</span>
+                <span class="quiet">{file.personal ? "особисте · " : ""}{openedLine(file.opened, file.modified, now)}</span>
                 <MoreButton name={file.path} onopen={(at) => menu(group, file, at)} />
               </li>
             {/each}

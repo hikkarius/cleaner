@@ -603,9 +603,53 @@ fn seconds_since_epoch(time: SystemTime) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::classify::Safety;
+    use crate::classify::below_drive;
+
+    /// A drive that holds `files` (full paths), each of one byte.
+    pub(crate) fn tree_of(files: &[&str]) -> FolderNode {
+        let mut tree = empty("");
+        for file in files {
+            let mut names = below_drive(file);
+            let name = names.pop().expect("a name");
+            let mut folder = &mut tree;
+            for part in names {
+                folder.bytes += 1;
+                folder.file_count += 1;
+                let known = folder.folders.iter().position(|f| f.name == part);
+                let index = known.unwrap_or_else(|| {
+                    folder.folders.push(empty(&part));
+                    folder.folders.len() - 1
+                });
+                folder = &mut folder.folders[index];
+            }
+            folder.bytes += 1;
+            folder.file_count += 1;
+            folder.files.push(FileNode {
+                name,
+                bytes: 1,
+                in_cloud: 0,
+                modified: None,
+                accessed: None,
+            });
+        }
+        tree
+    }
+
+    fn empty(name: &str) -> FolderNode {
+        FolderNode {
+            name: name.to_owned(),
+            bytes: 0,
+            in_cloud: 0,
+            file_count: 0,
+            folder_count: 0,
+            unreadable: false,
+            files: vec![],
+            folders: vec![],
+        }
+    }
 
     static NOTHING: std::sync::LazyLock<InUse> = std::sync::LazyLock::new(InUse::default);
 

@@ -14,6 +14,7 @@ pub mod history;
 pub mod in_use;
 pub mod leftovers;
 pub mod opened;
+pub mod personal;
 pub mod pick;
 pub mod scan;
 

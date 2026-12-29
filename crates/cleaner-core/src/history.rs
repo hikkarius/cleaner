@@ -62,11 +62,16 @@ impl Record {
 
 /// Adds `record` to the end of `file`, making it and its folder if needed.
 pub fn add(file: &Path, record: &Record) -> io::Result<()> {
+    add_line(file, record)
+}
+
+/// Adds `what` to the end of `file` as one line of JSON.
+pub(crate) fn add_line(file: &Path, what: &impl Serialize) -> io::Result<()> {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
     // The line break goes first too: a line cut short by a crash then spoils nothing after it.
-    let line = format!("\n{}\n", serde_json::to_string(record)?);
+    let line = format!("\n{}\n", serde_json::to_string(what)?);
     OpenOptions::new()
         .create(true)
         .append(true)
