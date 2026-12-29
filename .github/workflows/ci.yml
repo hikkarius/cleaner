@@ -1,10 +1,8 @@
 name: CI
 
-# Every pull request to main, every push to main, and before every release (release.yml calls this workflow).
+# Every pull request to main, and every merge into main through release.yml, which calls this workflow.
 on:
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   workflow_call:
   workflow_dispatch:

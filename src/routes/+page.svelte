@@ -6,6 +6,7 @@
   import { driveLetter, driveName, loadDrives, type Drive } from "$lib/drives";
   import { loadFastMode } from "$lib/fast-mode";
   import { formatBytes } from "$lib/format";
+  import { findUpdate, installUpdate, rememberTry, triedBefore } from "$lib/update";
   import { firstDrive } from "$lib/overview";
   import {
     cancelScan,
@@ -36,6 +37,11 @@
   let drives = $state<Drive[]>([]);
   let loading = $state(true);
   let fast = $state<boolean | null>(null);
+
+  /** A newer version that did not install by itself; the menu offers it. */
+  let newer = $state<string | null>(null);
+  /** The version being installed now; the program closes and opens again. */
+  let updating = $state<string | null>(null);
 
   let view = $state<View>("home");
   let root = $state("");
@@ -114,18 +120,35 @@
     view = wanted;
   }
 
+  async function update(version: string) {
+    updating = version;
+    rememberTry(version);
+    await installUpdate();
+    // Still here, so it failed: go on with this version.
+    updating = null;
+    newer = version;
+  }
+
   onMount(async () => {
+    const looking = findUpdate();
     [info, drives, fast] = await Promise.all([loadAppInfo(), loadDrives(), loadFastMode()]);
     loading = false;
+    const version = await looking;
+    // One try by itself for each version, so a broken installer cannot restart the program for ever.
+    if (version && triedBefore(version)) newer = version;
+    else if (version) await update(version);
     const first = firstDrive(drives);
     if (first) await scan(first.root);
   });
 </script>
 
 <div class="app">
-  <Sidebar {view} {fast} busy={cleaning} onview={show} />
+  <Sidebar {view} {fast} busy={cleaning || updating !== null} {newer} onview={show} onupdate={update} />
   <main>
-    {#if loading}
+    {#if updating}
+      <h1>Оновлюю до {updating}</h1>
+      <p role="status">Програма закриється й сама відкриється новою. Це до хвилини.</p>
+    {:else if loading}
       <p class="quiet">Дивлюся, які диски є…</p>
     {:else if !drive}
       <h1>Чистильник</h1>

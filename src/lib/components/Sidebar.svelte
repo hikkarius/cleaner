@@ -12,14 +12,19 @@
     view,
     fast,
     busy,
+    newer,
     onview,
+    onupdate,
   }: {
     view: View;
     /** Whether the program has administrator rights; null outside the Tauri window. */
     fast: boolean | null;
     /** Files are moving to the Recycle Bin, so the person must not leave the screen. */
     busy: boolean;
+    /** A newer version to offer, if any. */
+    newer: string | null;
     onview: (view: View) => void;
+    onupdate: (version: string) => void;
   } = $props();
 
   const VIEWS: { view: View; label: string; icon: string }[] = [
@@ -55,6 +60,11 @@
     </button>
   {/each}
   <span class="gap"></span>
+  {#if newer}
+    <button type="button" class="item" disabled={busy} onclick={() => newer && onupdate(newer)}>
+      <Icon name="update" />Оновити до {newer}
+    </button>
+  {/if}
   <button type="button" class="item" onclick={switchTheme}>
     <Icon name={theme === "dark" ? "sun" : "moon"} />{theme === "dark" ? "Світла тема" : "Темна тема"}
   </button>

@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// How many entries of one folder the folder view gets at most.
 const ENTRIES_LIMIT: usize = 300;
@@ -428,10 +429,52 @@ fn send_to_recycle_bin(_path: &Path) -> Result<(), Why> {
     Err(Why::NoRoom)
 }
 
+/// Looking for a new version must not hold up the start for long, for example on a poor connection.
+const UPDATE_CHECK_LIMIT: Duration = Duration::from_secs(4);
+const UPDATE_DOWNLOAD_LIMIT: Duration = Duration::from_secs(180);
+
+/// The new version found at start, kept until it is installed.
+#[derive(Default)]
+struct FoundUpdate(Mutex<Option<Update>>);
+
+/// The number of a newer published version, if there is one. Never for another account than the one
+/// signed in: the installer would put the program into that account's profile.
+#[tauri::command]
+async fn find_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Result<Option<String>, ()> {
+    if !runs_as_signed_in_person() {
+        return Ok(None);
+    }
+    // No connection or no published version yet is no reason to trouble the person.
+    let Ok(updater) = app.updater_builder().timeout(UPDATE_CHECK_LIMIT).build() else {
+        return Ok(None);
+    };
+    let update = updater.check().await.ok().flatten();
+    let version = update.as_ref().map(|u| u.version.clone());
+    if let Ok(mut kept) = found.0.lock() {
+        *kept = update;
+    }
+    Ok(version)
+}
+
+/// Downloads the found version, checks its signature and starts its installer, which closes this
+/// program and opens the new one. So it only returns when that failed: `failed`.
+#[tauri::command]
+async fn install_update(found: State<'_, FoundUpdate>) -> Result<(), String> {
+    let kept = found.0.lock().map_err(|_| "failed".to_owned())?.clone();
+    let mut update = kept.ok_or_else(|| "failed".to_owned())?;
+    update.timeout = Some(UPDATE_DOWNLOAD_LIMIT);
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|_| "failed".to_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Scans::default())
+        .manage(FoundUpdate::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             list_drives,
@@ -444,6 +487,8 @@ pub fn run() {
             recycle_items,
             cancel_cleanup,
             open_recycle_bin,
+            find_update,
+            install_update,
             biggest_files
         ])
         .run(tauri::generate_context!())

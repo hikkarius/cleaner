@@ -1,16 +1,21 @@
 name: Release
 
-# Two ways to start it, both end in a DRAFT release with the Windows installer that Artur
-# reviews and publishes (publishing creates the tag vX.Y.Z if it does not exist yet):
-# - Actions → Release → Run workflow on main: version from package.json.
-# - Push a tag vX.Y.Z: the tag must match package.json.
+# Every merge into main becomes a new version that installed copies take by themselves at the next
+# start. The merge itself is Artur's word, so nothing here waits for a second one. The version is
+# major.minor from package.json and this workflow's run number: 0.5.12. Run it by hand to publish
+# main again.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# One at a time and never cut short: the newest run must publish last.
+concurrency:
+  group: release
 
 jobs:
   checks:
@@ -18,49 +23,61 @@ jobs:
 
   installer:
     needs: checks
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
     steps:
+      - name: The signing key is there
+        shell: bash
+        run: |
+          [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] || { echo "::error::Add the secret TAURI_SIGNING_PRIVATE_KEY"; exit 1; }
+
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
+      - run: npm ci
 
-      - name: Version and tag
-        id: tag
+      - name: Version
+        id: version
         shell: bash
         run: |
-          v=$(node -p "require('./package.json').version")
-          [ -n "$v" ] || { echo "No version in package.json"; exit 1; }
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            [ "$GITHUB_REF_NAME" = "main" ] || { echo "Run it on main, not $GITHUB_REF_NAME"; exit 1; }
-          elif [ "v$v" != "$GITHUB_REF_NAME" ]; then
-            echo "Tag $GITHUB_REF_NAME, package.json $v"; exit 1
-          fi
-          echo "version=$v" >> "$GITHUB_OUTPUT"
+          v=$(node scripts/set-version.mjs "$GITHUB_RUN_NUMBER")
           echo "tag=v$v" >> "$GITHUB_OUTPUT"
 
       - name: Release notes from CHANGELOG.md
         id: notes
         shell: bash
         run: |
-          v="${{ steps.tag.outputs.version }}"
-          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
-          [ -s notes.md ] || { echo "CHANGELOG.md has no section for $v"; exit 1; }
+          # What is not yet under a version number; if nothing is, the newest section.
+          section() { awk -v n="$1" '/^## \[/ {i++; next} i==n' CHANGELOG.md; }
+          section 1 > notes.md
+          grep -q '[^[:space:]]' notes.md || section 2 > notes.md
           { echo "body<<EOF_NOTES"; cat notes.md; echo "EOF_NOTES"; } >> "$GITHUB_OUTPUT"
 
-      - run: npm ci
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
 
+      # A draft first: installed copies must not see the version before all its files are there.
       - uses: tauri-apps/tauri-action@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ steps.tag.outputs.tag }}
-          releaseName: Чистильник ${{ steps.tag.outputs.tag }}
+          tagName: ${{ steps.version.outputs.tag }}
+          releaseName: Чистильник ${{ steps.version.outputs.tag }}
           releaseCommitish: ${{ github.sha }}
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
+          updaterJsonPreferNsis: true
+          args: --config src-tauri/tauri.release.conf.json
+
+      - name: Publish
+        shell: bash
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          gh release view "$tag" --json assets -q '.assets[].name' | grep -qx latest.json || { echo "::error::No latest.json"; exit 1; }
+          gh release edit "$tag" --draft=false --latest
