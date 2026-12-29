@@ -116,7 +116,7 @@
     <section class="intro card">
       <p>
         Програма знайде відео, фото, документи, музику й архіви, які лежать у кількох місцях. Порівнює вміст, а не назви, від 1 МБ.
-        Файли OneDrive, програм і папок із кодом (Git) не чіпає.
+        Файли OneDrive, програм і проєктів із кодом не чіпає.
       </p>
       {#if search.failed}<p role="status">Пошук не вдався. Спробуй ще раз.</p>{/if}
       <button type="button" class="btn primary start" onclick={() => search.start()}>Шукати однакові файли</button>

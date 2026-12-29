@@ -1,13 +1,14 @@
 //! One thing the person picks by hand on the map or in a list, to send to the Recycle Bin.
 //!
 //! Wider than [`crate::clean`], which only offers what programs make again: here the person may also
-//! part with their own files. So the walls differ: Windows, programs and their data, whole main
-//! folders, other people's profiles, OneDrive and games of a launcher can never be picked, and the
-//! window says why. What passes is checked once more on the disk, just before it goes.
+//! part with their own files. So the walls differ: Windows, programs and their data wherever they
+//! lie, code projects, whole main folders, other people's profiles, OneDrive and games of a launcher
+//! can never be picked, and the window says why. What passes is checked once more on the disk, just
+//! before it goes.
 
-use crate::classify::{Class, Kind, Safety};
+use crate::classify::{Class, Kind, Safety, classify};
 use crate::clean::{Checks, Why, is_protected, own_place, still_there};
-use crate::scan::FolderNode;
+use crate::scan::{FolderNode, Place};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -15,8 +16,14 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
-    /// Windows, a program or its data.
+    /// Windows, or programs and their data in their usual places.
     Protected,
+    /// Part of a program that lies somewhere else.
+    Program,
+    /// Part of a code project: what is in it may be needed to run.
+    Project,
+    /// A program or a code project lies somewhere in it.
+    HoldsProgram,
     /// A drive, a profile or one of its main folders: only things inside may go.
     MainFolder,
     /// Someone else's profile, or the person's own is not known.
@@ -30,15 +37,65 @@ pub enum Refusal {
 /// Folders at the top of a drive where launchers put their games.
 const LAUNCHERS: &[&str] = &["XboxGames", "Riot Games", "Epic Games", "GOG Games"];
 
-/// Why the thing at `below` on `drive` (`C:`) can't be picked; `None` when it can. `class` is what
-/// it is, `folder` its contents when it is a folder, `profile` the person's own `C:\Users\artur`.
+/// Folders that Windows makes at the top of any drive, besides those `classify` knows.
+const OF_WINDOWS: &[&str] = &[
+    "Windows",
+    "Windows.old",
+    "WindowsApps",
+    "WpSystem",
+    "WUDownloadCache",
+    "MSOCache",
+    "PerfLogs",
+    "inetpub",
+];
+
+/// Why the thing at `below` (names below the drive of `at`) can't be picked; `None` when it can.
+/// `class` is what it is, `folder` its contents when it is a folder, and `at` the folder it lies in.
 pub fn refusal(
-    drive: &str,
+    at: &Place,
     below: &[String],
     class: Class,
     folder: Option<&FolderNode>,
-    profile: Option<&str>,
 ) -> Option<Refusal> {
+    let path = full(at.drive, below);
+    walls(at, below, &path, class).or_else(|| {
+        if at.in_use.touches_cloud(&path) {
+            return Some(Refusal::Cloud);
+        }
+        if at.in_use.holds_main(&path) {
+            return Some(Refusal::MainFolder);
+        }
+        if let Some(part) = part_of(at.around, folder, &path, class, at) {
+            return Some(part);
+        }
+        // A cache is made again whole, whatever programs came with it.
+        let folder = folder.filter(|_| !is_made_again(class))?;
+        if at.in_use.holds_program(&path) {
+            return Some(Refusal::HoldsProgram);
+        }
+        holds(folder, &mut below.to_vec(), at)
+    })
+}
+
+/// The mark a thing shows on its row: what belongs to a program or a code project says so, whatever its
+/// extension is.
+pub(crate) fn marked(class: Class, refusal: Option<Refusal>) -> Class {
+    let what = match refusal {
+        Some(Refusal::Program) => {
+            "Частина програми на цьому комп'ютері. Видаляй її через Параметри → Програми."
+        }
+        Some(Refusal::Project) => "Частина проєкту з кодом. Без неї він може не запуститися.",
+        _ => return class,
+    };
+    Class {
+        safety: Safety::Keep,
+        what,
+        ..class
+    }
+}
+
+/// The walls that the place alone decides.
+fn walls(at: &Place, below: &[String], path: &str, class: Class) -> Option<Refusal> {
     let is = |index: usize, name: &str| {
         below
             .get(index)
@@ -47,7 +104,7 @@ pub fn refusal(
     let Some(top) = below.first() else {
         return Some(Refusal::MainFolder);
     };
-    if drive.is_empty() {
+    if at.drive.is_empty() {
         return Some(Refusal::Protected);
     }
     let in_users = is(0, "Users");
@@ -55,7 +112,7 @@ pub fn refusal(
         if below.len() == 1 {
             return Some(Refusal::MainFolder);
         }
-        if !own_place(drive, below, profile) {
+        if !own_place(at.drive, below, at.profile) {
             return Some(Refusal::OtherProfile);
         }
         if below.len() == 2 {
@@ -65,28 +122,163 @@ pub fn refusal(
             return Some(Refusal::Cloud);
         }
     }
-    let holds_games = folder.is_some_and(|f| {
-        f.folders
-            .iter()
-            .any(|sub| sub.name.eq_ignore_ascii_case("steamapps"))
-    });
     let of_launcher = LAUNCHERS.iter().any(|name| top.eq_ignore_ascii_case(name));
-    if class.kind == Kind::Games || holds_games || of_launcher {
+    if class.kind == Kind::Games || of_launcher {
         return Some(Refusal::Game);
     }
     // Names Windows keeps for itself start with `$`; what an update left behind, only Windows removes.
-    let of_windows = top.starts_with('$') || is(0, "Windows") || is(0, "Windows.old");
+    let of_windows = top.starts_with('$') || OF_WINDOWS.iter().any(|name| is(0, name));
     if class.safety == Safety::Keep || class.kind == Kind::System || of_windows {
         return Some(Refusal::Protected);
     }
+    // A program's own folder at the top of a drive is named like one in a profile.
     if !in_users {
-        return is_protected(&full(drive, below)).then_some(Refusal::Protected);
+        if top.starts_with('.') {
+            return Some(Refusal::Protected);
+        }
+        return is_protected(path).then_some(Refusal::Protected);
     }
     // Settings of programs live in `AppData` and in folders such as `.ssh`.
-    if below[2].starts_with('.') || (is(2, "AppData") && is_protected(&full(drive, below))) {
+    if below[2].starts_with('.') || (is(2, "AppData") && is_protected(path)) {
         return Some(Refusal::Protected);
     }
     (below.len() == 3).then_some(Refusal::MainFolder)
+}
+
+fn is_made_again(class: Class) -> bool {
+    matches!(class.kind, Kind::Cache | Kind::Temp)
+}
+
+/// Which program or code project the thing at `path` is part of: `around` is what the folder it lies
+/// in is part of, `folder` its own contents when it is a folder. A program wins over a project.
+pub(crate) fn part_of(
+    around: Option<Refusal>,
+    folder: Option<&FolderNode>,
+    path: &str,
+    class: Class,
+    at: &Place,
+) -> Option<Refusal> {
+    if around == Some(Refusal::Program) || at.in_use.is_program(path) {
+        return Some(Refusal::Program);
+    }
+    // `node_modules` of a project is downloaded again; the programs in it are not the person's.
+    if is_made_again(class) {
+        return None;
+    }
+    // Some people keep their whole profile in Git, or a stray `package.json` on the desktop: that makes
+    // no project of everything there.
+    let up = path.rsplit_once('\\').map_or("", |(up, _)| up);
+    let own_folder = at
+        .profile
+        .is_some_and(|own| own.eq_ignore_ascii_case(path) || own.eq_ignore_ascii_case(up));
+    match folder {
+        Some(folder) if looks_like_program(folder) && !is_downloaded(path, at) => {
+            Some(Refusal::Program)
+        }
+        Some(folder) if !own_folder && is_code_project(folder) => Some(Refusal::Project),
+        _ => around,
+    }
+}
+
+/// What the folder at `folders` of `tree` is part of; `base` says where the tree lies.
+pub fn around(tree: &FolderNode, folders: &[String], base: &Place) -> Option<Refusal> {
+    let mut below = base.below.to_vec();
+    let mut folder = tree;
+    let mut part = None;
+    for name in folders {
+        folder = folder.folders.iter().find(|f| f.name == *name)?;
+        below.push(name.clone());
+        let (path, class) = (full(base.drive, &below), classify(&below, true));
+        part = part_of(part, Some(folder), &path, class, base);
+    }
+    part
+}
+
+/// What lies deeper in `folder`, at `below`, that must not go with it.
+fn holds(folder: &FolderNode, below: &mut Vec<String>, at: &Place) -> Option<Refusal> {
+    folder.folders.iter().find_map(|sub| {
+        if sub.name.eq_ignore_ascii_case("steamapps") {
+            return Some(Refusal::Game);
+        }
+        below.push(sub.name.clone());
+        let class = classify(below, true);
+        let found = if is_made_again(class) {
+            None
+        } else if part_of(None, Some(sub), &full(at.drive, below), class, at).is_some() {
+            Some(Refusal::HoldsProgram)
+        } else {
+            holds(sub, below, at)
+        };
+        below.pop();
+        found
+    })
+}
+
+/// Whether the files straight in `folder` are those of a program: one to start, with its libraries or
+/// its own remover next to it.
+fn looks_like_program(folder: &FolderNode) -> bool {
+    let ends = |name: &str, end: &str| {
+        name.len() > end.len()
+            && name
+                .get(name.len() - end.len()..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(end))
+    };
+    let (mut starts, mut helped) = (false, false);
+    for file in &folder.files {
+        if ends(&file.name, ".exe") {
+            starts = true;
+            helped |= file
+                .name
+                .get(..5)
+                .is_some_and(|head| head.eq_ignore_ascii_case("unins"));
+        }
+        helped |= ends(&file.name, ".dll") || ends(&file.name, ".sys");
+        if starts && helped {
+            return true;
+        }
+    }
+    false
+}
+
+/// What only the top folder of a code project has, besides solutions and projects of Visual Studio.
+const OF_PROJECTS: &[&str] = &[
+    ".git", // a folder in a clone, a file in a second working copy
+    ".venv",
+    "venv",
+    "node_modules",
+    "package.json",
+    "requirements.txt",
+    "pyproject.toml",
+    "Cargo.toml",
+    "go.mod",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "composer.json",
+    "docker-compose.yml",
+    "Dockerfile",
+];
+
+/// Whether the folder is the top of a code project. One without Git counts too: it has no other copy.
+fn is_code_project(folder: &FolderNode) -> bool {
+    let marks = |name: &str| OF_PROJECTS.iter().any(|m| name.eq_ignore_ascii_case(m));
+    folder.folders.iter().any(|f| marks(&f.name))
+        || folder.files.iter().any(|f| {
+            let end = f.name.rsplit_once('.').map_or("", |(_, end)| end);
+            marks(&f.name)
+                || ["sln", "csproj"]
+                    .iter()
+                    .any(|e| end.eq_ignore_ascii_case(e))
+        })
+}
+
+/// Whether `path` is in the person's Downloads: an unpacked program there is mostly a leftover, so
+/// only one that Windows knows (`InUse`) counts.
+fn is_downloaded(path: &str, at: &Place) -> bool {
+    at.profile.is_some_and(|own| {
+        let downloads = format!("{}\\downloads\\", own.to_lowercase());
+        path.to_lowercase().starts_with(&downloads)
+    })
 }
 
 /// A thing of the last scan, picked by hand.
@@ -153,13 +345,207 @@ fn full(drive: &str, below: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classify::{below_drive, classify};
+    use crate::classify::{below_drive, drive_of};
+    use crate::in_use::InUse;
+    use crate::opened::History;
+    use crate::scan::FileNode;
 
     const ME: Option<&str> = Some(r"C:\Users\a");
 
-    fn ask(path: &str, is_folder: bool) -> Option<Refusal> {
+    fn ask_as(path: &str, is_folder: bool, profile: Option<&str>) -> Option<Refusal> {
         let below = below_drive(path);
-        refusal(&path[..2], &below, classify(&below, is_folder), None, ME)
+        let at = Place {
+            drive: &drive_of(path),
+            below: &[],
+            history: &History::default(),
+            profile,
+            in_use: &InUse::default(),
+            around: None,
+        };
+        refusal(&at, &below, classify(&below, is_folder), None)
+    }
+
+    fn ask(path: &str, is_folder: bool) -> Option<Refusal> {
+        ask_as(path, is_folder, ME)
+    }
+
+    /// The answer for the thing at `path` in a drive that holds `files` (full paths).
+    fn ask_in(files: &[&str], in_use: &InUse, path: &str) -> Option<Refusal> {
+        let mut tree = empty("");
+        for file in files {
+            let mut names = below_drive(file);
+            let name = names.pop().expect("a name");
+            let mut folder = &mut tree;
+            for part in names {
+                let index = match folder.folders.iter().position(|f| f.name == part) {
+                    Some(index) => index,
+                    None => {
+                        folder.folders.push(empty(&part));
+                        folder.folders.len() - 1
+                    }
+                };
+                folder = &mut folder.folders[index];
+            }
+            folder.files.push(FileNode {
+                name,
+                bytes: 1,
+                in_cloud: 0,
+                modified: None,
+                accessed: None,
+            });
+        }
+        let below = below_drive(path);
+        let (name, folders) = below.split_last().expect("a name");
+        let mut at = Place {
+            drive: &path[..2],
+            below: &[],
+            history: &History::default(),
+            profile: ME,
+            in_use,
+            around: None,
+        };
+        at.around = around(&tree, folders, &at);
+        let mut parent = &tree;
+        for part in folders {
+            let next = parent.folders.iter().find(|f| f.name == *part);
+            parent = next.expect("a folder");
+        }
+        let folder = parent.folders.iter().find(|f| f.name == *name);
+        refusal(&at, &below, classify(&below, folder.is_some()), folder)
+    }
+
+    fn empty(name: &str) -> FolderNode {
+        FolderNode {
+            name: name.to_owned(),
+            bytes: 0,
+            in_cloud: 0,
+            file_count: 0,
+            folder_count: 0,
+            unreadable: false,
+            files: vec![],
+            folders: vec![],
+        }
+    }
+
+    #[test]
+    fn a_program_anywhere_stays_whole() {
+        use Refusal::*;
+        let files = [
+            r"D:\Tools\App\app.exe",
+            r"D:\Tools\App\core.dll",
+            r"D:\Tools\App\media\intro.mp4",
+            r"D:\Tools\notes.txt",
+            r"D:\Films\a.mkv",
+            r"D:\Old\setup.exe",
+            r"D:\Lib\only.dll",
+            r"D:\Ed\Ed.EXE",
+            r"D:\Ed\unins000.exe",
+        ];
+        let none = InUse::default();
+        for (path, answer) in [
+            (r"D:\Tools\App", Some(Program)),
+            (r"D:\Tools\App\core.dll", Some(Program)),
+            (r"D:\Tools\App\media", Some(Program)),
+            (r"D:\Tools\App\media\intro.mp4", Some(Program)),
+            (r"D:\Tools", Some(HoldsProgram)),
+            (r"D:\Ed", Some(Program)),
+            (r"D:\Tools\notes.txt", None),
+            (r"D:\Films", None),
+            (r"D:\Films\a.mkv", None),
+            (r"D:\Old", None),
+        ] {
+            assert_eq!(ask_in(&files, &none, path), answer, "{path}");
+        }
+    }
+
+    #[test]
+    fn what_windows_knows_stays() {
+        use Refusal::*;
+        let files = [
+            r"D:\py\python\lib\os.py",
+            r"D:\py\my.txt",
+            r"D:\Mine\Documents\a.docx",
+            r"D:\Cloud\b.docx",
+            r"C:\Users\a\Downloads\tool.exe",
+            r"C:\Users\a\Downloads\app\app.exe",
+            r"C:\Users\a\Downloads\app\app.dll",
+        ];
+        let mut in_use = InUse::default();
+        in_use.add_folder(r"D:\py\python");
+        in_use.add_program(r"C:\Users\a\Downloads\tool.exe");
+        in_use.add_main(r"D:\Mine\Documents");
+        in_use.add_cloud(r"D:\Cloud");
+        for (path, answer) in [
+            (r"D:\py\python\lib\os.py", Some(Program)),
+            (r"D:\py", Some(HoldsProgram)),
+            (r"D:\py\my.txt", None),
+            (r"D:\Mine", Some(MainFolder)),
+            (r"D:\Mine\Documents", Some(MainFolder)),
+            (r"D:\Mine\Documents\a.docx", None),
+            (r"D:\Cloud", Some(Cloud)),
+            (r"D:\Cloud\b.docx", Some(Cloud)),
+            (r"C:\Users\a\Downloads\tool.exe", Some(Program)),
+            // Unpacked in Downloads, and Windows does not know it: a leftover.
+            (r"C:\Users\a\Downloads\app", None),
+        ] {
+            assert_eq!(ask_in(&files, &in_use, path), answer, "{path}");
+        }
+        // The same folder once a shortcut leads to it.
+        in_use.add_program(r"C:\Users\a\Downloads\app\app.exe");
+        let app = r"C:\Users\a\Downloads\app";
+        assert_eq!(ask_in(&files, &in_use, app), Some(Program));
+    }
+
+    #[test]
+    fn a_code_project_stays_but_its_downloads_may_go() {
+        use Refusal::*;
+        let files = [
+            r"D:\code\app\.git\HEAD",
+            r"D:\code\app\data\clip.mp4",
+            r"D:\code\app\node_modules\esbuild\esbuild.exe",
+            r"D:\code\app\node_modules\esbuild\x.dll",
+            r"D:\code\second\.git",
+            r"D:\code\read.txt",
+        ];
+        let none = InUse::default();
+        for (path, answer) in [
+            (r"D:\code", Some(HoldsProgram)),
+            (r"D:\code\app", Some(Project)),
+            (r"D:\code\second", Some(Project)),
+            (r"D:\code\app\data\clip.mp4", Some(Project)),
+            (r"D:\code\app\node_modules", None),
+            (r"D:\code\app\node_modules\esbuild", None),
+            (r"D:\code\read.txt", None),
+        ] {
+            assert_eq!(ask_in(&files, &none, path), answer, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_project_without_git_stays_too() {
+        let none = InUse::default();
+        for mark in [
+            r"D:\app\requirements.txt",
+            r"D:\app\package.json",
+            r"D:\app\.venv\pyvenv.cfg",
+            r"D:\app\App.SLN",
+        ] {
+            let files = [mark, r"D:\app\data\base.db"];
+            for path in [r"D:\app", r"D:\app\data\base.db"] {
+                assert_eq!(
+                    ask_in(&files, &none, path),
+                    Some(Refusal::Project),
+                    "{mark}"
+                );
+            }
+        }
+        // One such file lying on the desktop says nothing about the rest of it.
+        let files = [
+            r"C:\Users\a\package.json",
+            r"C:\Users\a\Desktop\package.json",
+            r"C:\Users\a\Desktop\film.mp4",
+        ];
+        assert_eq!(ask_in(&files, &none, files[2]), None);
     }
 
     #[test]
@@ -188,6 +574,9 @@ mod tests {
             (r"C:\Windows\Temp\x.log", Protected),
             (r"C:\Windows\WinSxS\x", Protected),
             (r"C:\Windows.old", Protected),
+            (r"D:\WindowsApps\x", Protected),
+            (r"C:\PerfLogs", Protected),
+            (r"C:\.TOOL\data", Protected),
             (r"C:\$Recycle.Bin", Protected),
             (r"C:\$WinREAgent", Protected),
             (r"C:\Program Files\App", Protected),
@@ -213,31 +602,17 @@ mod tests {
         ] {
             assert_eq!(ask(path, !path.ends_with(".DAT")), Some(why), "{path}");
         }
-        let below = below_drive(r"C:\Users\a\Videos\film.mp4");
-        let class = classify(&below, false);
-        assert_eq!(refusal("C:", &below, class, None, None), Some(OtherProfile));
-        assert_eq!(refusal("", &below, class, None, ME), Some(Protected));
+        let film = r"C:\Users\a\Videos\film.mp4";
+        assert_eq!(ask_as(film, false, None), Some(OtherProfile));
+        assert_eq!(ask(r"\\server\film.mp4", false), Some(Protected));
     }
 
     #[test]
     fn a_folder_with_a_game_library_stays() {
-        let empty = |name: &str, folders| FolderNode {
-            name: name.to_owned(),
-            bytes: 0,
-            in_cloud: 0,
-            file_count: 0,
-            folder_count: 0,
-            unreadable: false,
-            files: vec![],
-            folders,
-        };
-        let library = empty("SteamLibrary", vec![empty("steamapps", vec![])]);
-        let below = below_drive(r"D:\SteamLibrary");
-        let class = classify(&below, true);
-        assert_eq!(
-            refusal("D:", &below, class, Some(&library), ME),
-            Some(Refusal::Game)
-        );
+        let files = [r"D:\Games\SteamLibrary\steamapps\common\Game\data.pak"];
+        for path in [r"D:\Games\SteamLibrary", r"D:\Games"] {
+            assert_eq!(ask_in(&files, &InUse::default(), path), Some(Refusal::Game));
+        }
     }
 
     struct Fake(tempfile::TempDir);

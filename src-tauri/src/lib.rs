@@ -14,9 +14,10 @@ use cleaner_core::elevation::{
 };
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::history::{self, Gone, Past, Record};
+use cleaner_core::in_use::InUse;
 use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
-use cleaner_core::pick::{Picked, recycle_picked, refusal};
+use cleaner_core::pick::{Picked, around, recycle_picked, refusal};
 use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
     largest_files, list_entries,
@@ -70,6 +71,8 @@ struct LastScan {
     drive: String,
     base: Vec<String>,
     history: History,
+    /// The programs and main folders in use when the scan ended.
+    in_use: InUse,
     profile: Option<String>,
     /// When the scan began, seconds since 1970.
     began: u64,
@@ -85,6 +88,8 @@ impl LastScan {
             below,
             history: &self.history,
             profile: self.profile.as_deref(),
+            in_use: &self.in_use,
+            around: None,
         }
     }
 
@@ -123,7 +128,12 @@ impl LastScan {
         let folder = parent.folders.iter().find(|f| f.name == name);
         let below = self.below(folders, name);
         let class = classify(&below, folder.is_some());
-        refusal(&self.drive, &below, class, folder, self.profile.as_deref()).is_none()
+        let at = self.place(&self.base);
+        let at = Place {
+            around: around(&tree, folders, &at),
+            ..at
+        };
+        refusal(&at, &below, class, folder).is_none()
     }
 }
 
@@ -210,16 +220,22 @@ async fn start_scan(
         let base = below_drive(&root);
         // The hints on opening are read with the scan, so the folder view needs no second wait.
         tauri::async_runtime::spawn_blocking(move || {
-            scan_best(Path::new(&root), &progress).map(|found| {
-                let totals = category_totals(&found.0, &base);
-                (found, History::gather(), totals)
+            std::thread::scope(|scope| {
+                // Asking Windows about its programs takes seconds, so it goes along with the scan. A
+                // failure there fails the scan: without the answer nothing may be offered.
+                let in_use = scope.spawn(InUse::gather);
+                scan_best(Path::new(&root), &progress).map(|found| {
+                    let totals = category_totals(&found.0, &base);
+                    let in_use = in_use.join().expect("the look at programs did not finish");
+                    (found, History::gather(), in_use, totals)
+                })
             })
         })
         .await
     };
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
-        Ok(Ok(((tree, method), history, totals))) => {
+        Ok(Ok(((tree, method), history, in_use, totals))) => {
             let (drive, base) = (drive_of(&root), below_drive(&root));
             let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method, totals);
             if let Ok(mut last) = scans.last.lock() {
@@ -228,6 +244,7 @@ async fn start_scan(
                     drive,
                     base,
                     history,
+                    in_use,
                     profile: own_profile(),
                     began,
                     twins: Mutex::default(),
@@ -289,7 +306,11 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
         let tree = last.tree.read().map_err(|_| "failed")?;
         let folder = find_folder(&tree, &path).ok_or("not_found")?;
         let at: Vec<String> = last.base.iter().chain(&path).cloned().collect();
-        Ok(list_entries(folder, &last.place(&at), ENTRIES_LIMIT))
+        let place = Place {
+            around: around(&tree, &path, &last.place(&last.base)),
+            ..last.place(&at)
+        };
+        Ok(list_entries(folder, &place, ENTRIES_LIMIT))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -351,13 +372,7 @@ async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
         let last = Arc::clone(&last);
         tauri::async_runtime::spawn_blocking(move || {
             let tree = last.tree.read().map_err(|_| "failed")?;
-            Ok::<_, &str>(plan(
-                &tree,
-                &last.drive,
-                &last.base,
-                last.profile.as_deref(),
-                now_seconds(),
-            ))
+            Ok::<_, &str>(plan(&tree, &last.place(&last.base), now_seconds()))
         })
         .await
         .map_err(|_| "failed".to_owned())??

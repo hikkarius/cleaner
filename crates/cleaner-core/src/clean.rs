@@ -9,7 +9,7 @@
 
 use crate::classify::{Class, Kind, Safety, below_drive, classify, drive_of};
 use crate::history::Gone;
-use crate::scan::FolderNode;
+use crate::scan::{FolderNode, Place};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -140,39 +140,37 @@ pub fn summarize(plan: &[Candidate], shown: usize) -> Vec<GroupView> {
         .collect()
 }
 
-/// What can be cleaned under `tree`, a scan of the folder at `drive` + `below` (`C:` and the folder
-/// names below it). `profile` is the person's own folder, `C:\Users\artur`: other people's
-/// profiles, and profiles on other drives (an old Windows on a second disk), are never offered, and
-/// without it no profile is. `now` is in seconds since 1970.
-pub fn plan(
-    tree: &FolderNode,
-    drive: &str,
-    below: &[String],
-    profile: Option<&str>,
-    now: u64,
-) -> Vec<Candidate> {
+/// What can be cleaned under `tree`; `base` says where the tree lies. Other people's profiles, and
+/// profiles on other drives (an old Windows on a second disk), are never offered, and without
+/// `base.profile` no profile is. `now` is in seconds since 1970.
+pub fn plan(tree: &FolderNode, base: &Place, now: u64) -> Vec<Candidate> {
     let mut found = Vec::new();
-    let mut path = below.to_vec();
-    let place = Where {
-        drive,
-        profile,
-        now,
-    };
-    walk(tree, &place, &mut path, &mut found);
+    let mut path = base.below.to_vec();
+    walk(tree, base, now, &mut path, &mut found);
     for (id, candidate) in found.iter_mut().enumerate() {
         candidate.id = id;
     }
     found
 }
 
-/// What stays the same during one walk.
-struct Where<'a> {
-    drive: &'a str,
-    profile: Option<&'a str>,
-    now: u64,
+/// Whether a program that Windows knows runs from the thing at `path` (one started from Temp, one kept
+/// loose in Downloads). In `AppData` a cache may well lie in its program's folder, so there only what
+/// is in the cache counts.
+fn runs_from(at: &Place, path: &str, group: Group) -> bool {
+    let in_appdata = below_drive(path)
+        .get(2)
+        .is_some_and(|name| name.eq_ignore_ascii_case("AppData"));
+    let own_cache = group == Group::Caches && in_appdata;
+    at.in_use.holds_program(path) || (!own_cache && at.in_use.is_program(path))
 }
 
-fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec<Candidate>) {
+fn walk(
+    folder: &FolderNode,
+    at: &Place,
+    now: u64,
+    path: &mut Vec<String>,
+    found: &mut Vec<Candidate>,
+) {
     if !own_place(at.drive, path, at.profile) {
         return;
     }
@@ -185,7 +183,8 @@ fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec
             path.push(file.name.clone());
             if let Some(group) = Group::of(classify(path, false))
                 && !is_protected(&full_path(at.drive, path))
-                && old_enough(group, file.modified, at.now)
+                && !runs_from(at, &full_path(at.drive, path), group)
+                && old_enough(group, file.modified, now)
                 && file.bytes > 0
             {
                 found.push(candidate(
@@ -210,12 +209,13 @@ fn walk(folder: &FolderNode, at: &Where, path: &mut Vec<String>, found: &mut Vec
                 if !sub.unreadable
                     && sub.bytes > 0
                     && !is_protected(&full_path(at.drive, path))
-                    && old_enough(group, newest, at.now)
+                    && !runs_from(at, &full_path(at.drive, path), group)
+                    && old_enough(group, newest, now)
                 {
                     found.push(candidate(at.drive, path, group, true, sub.bytes, newest));
                 }
             }
-            None => walk(sub, at, path, found),
+            None => walk(sub, at, now, path, found),
         }
         path.pop();
     }
@@ -842,10 +842,42 @@ mod bin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::in_use::InUse;
+    use crate::opened::History;
     use crate::scan::FileNode;
 
     const DAY: u64 = 24 * 60 * 60;
     const NOW: u64 = 1_800_000_000;
+
+    fn offer(
+        tree: &FolderNode,
+        drive: &str,
+        profile: Option<&str>,
+        in_use: &InUse,
+    ) -> Vec<Candidate> {
+        let base = Place {
+            drive,
+            below: &[],
+            history: &History::default(),
+            profile,
+            in_use,
+            around: None,
+        };
+        plan(tree, &base, NOW)
+    }
+
+    #[test]
+    fn what_a_known_program_runs_from_is_not_offered() {
+        let me = Some(r"C:\Users\artur");
+        let mut in_use = InUse::default();
+        let all = offer(&drive(), "C:", me, &in_use);
+        // A program started from each offered place.
+        for candidate in &all {
+            in_use.add_program(&format!(r"{}\run.exe", candidate.path));
+        }
+        assert!(!all.is_empty());
+        assert_eq!(offer(&drive(), "C:", me, &in_use), []);
+    }
 
     fn file(name: &str, bytes: u64, age_days: u64) -> FileNode {
         FileNode {
@@ -929,7 +961,7 @@ mod tests {
     }
 
     fn mine() -> Vec<Candidate> {
-        plan(&drive(), "C:", &[], Some(r"C:\Users\artur"), NOW)
+        offer(&drive(), "C:", Some(r"C:\Users\artur"), &InUse::default())
     }
 
     #[test]
@@ -962,17 +994,17 @@ mod tests {
 
     #[test]
     fn other_people_s_profiles_are_never_offered() {
-        let theirs = plan(&drive(), "C:", &[], Some(r"C:\Users\guest"), NOW);
+        let theirs = offer(&drive(), "C:", Some(r"C:\Users\guest"), &InUse::default());
         assert_eq!(paths(&theirs), [(r"C:\Windows\Temp\cbs.log", Group::Temp)]);
-        let nobody = plan(&drive(), "C:", &[], None, NOW);
+        let nobody = offer(&drive(), "C:", None, &InUse::default());
         assert_eq!(nobody.len(), 1);
         // The same name in another case is the same folder on Windows.
         assert_eq!(
-            plan(&drive(), "C:", &[], Some(r"c:\Users\ARTUR"), NOW).len(),
+            offer(&drive(), "C:", Some(r"c:\Users\ARTUR"), &InUse::default()).len(),
             5
         );
         // The same name on another drive is not this person's profile (an old Windows, say).
-        let elsewhere = plan(&drive(), "D:", &[], Some(r"C:\Users\artur"), NOW);
+        let elsewhere = offer(&drive(), "D:", Some(r"C:\Users\artur"), &InUse::default());
         assert!(elsewhere.iter().all(|c| !c.path.contains("Users")));
     }
 
@@ -1338,7 +1370,12 @@ mod tests {
         );
         let tree = folder("C:\\", vec![], vec![folder("Users", vec![], vec![artur])]);
         assert_eq!(
-            paths(&plan(&tree, "C:", &[], Some(r"C:\Users\artur"), NOW)),
+            paths(&offer(
+                &tree,
+                "C:",
+                Some(r"C:\Users\artur"),
+                &InUse::default()
+            )),
             [(r"C:\Users\artur\code\__pycache__", Group::Caches)]
         );
     }
