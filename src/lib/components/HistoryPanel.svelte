@@ -37,7 +37,7 @@
               <li><span class="path" title={thing.path}>{thing.path}</span><span>{formatBytes(thing.bytes)}</span></li>
             {/each}
             {#if record.count > record.biggest.length}
-              <li>і ще {(record.count - record.biggest.length).toLocaleString("uk-UA")}, менших</li>
+              <li>і ще {(record.count - record.biggest.length).toLocaleString("uk-UA")} менших</li>
             {/if}
           </ul>
         </details>
