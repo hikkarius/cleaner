@@ -11,13 +11,18 @@ serde = { version = "1", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 ntfs-reader = "0.6"
+# The `implement` macro behind the Recycle Bin watch names this crate itself.
+windows-core = "0.101"
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Security",
     "Win32_Storage_FileSystem",
+    "Win32_System_Com",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

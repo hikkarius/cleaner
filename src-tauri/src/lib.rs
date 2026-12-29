@@ -1,9 +1,16 @@
 //! The window: it only passes requests to `cleaner_core` and sends answers back.
 
 use cleaner_core::AppInfo;
+use cleaner_core::categories::{Category, category_totals};
 use cleaner_core::classify::{below_drive, drive_of};
+use cleaner_core::clean::{
+    Candidate, Checks, CleanupOffer, Outcome, Why, plan, recycle, summarize,
+};
 use cleaner_core::drives::Drive;
-use cleaner_core::elevation::{RelaunchError, is_elevated, relaunch_elevated};
+use cleaner_core::drives::is_fixed;
+use cleaner_core::elevation::{
+    RelaunchError, is_elevated, relaunch_elevated, runs_as_signed_in_person,
+};
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::opened::History;
 use cleaner_core::scan::{
@@ -11,10 +18,11 @@ use cleaner_core::scan::{
     largest_files, list_entries,
 };
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// How many entries of one folder the folder view gets at most.
 const ENTRIES_LIMIT: usize = 300;
@@ -28,6 +36,25 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 struct Scans {
     current: Mutex<Option<Arc<ScanProgress>>>,
     last: Mutex<Option<Arc<LastScan>>>,
+    /// What the "can be cleaned" screen offered last, with the generation it was made in; only
+    /// these can be sent to the Recycle Bin, and only while no newer scan has started.
+    plan: Mutex<Option<KeptPlan>>,
+    /// Goes up with every scan, so a plan from an older tree is never cleaned.
+    generation: AtomicU64,
+    /// Numbers each plan, so a choice is applied only to the very plan it was made on.
+    plans: AtomicU64,
+    /// The scan generation whose tree has been cleaned: its sizes are out of date, so it gets no
+    /// new plan until the next scan.
+    cleaned: AtomicU64,
+    /// Set to stop the clean-up that runs now.
+    stop_cleanup: AtomicBool,
+}
+
+/// The plan the screen shows: its own number, the scan generation it came from, and its items.
+struct KeptPlan {
+    token: u64,
+    generation: u64,
+    found: Arc<Vec<Candidate>>,
 }
 
 /// A finished scan: its tree, where it lies, and this computer's hints on when things were opened.
@@ -104,6 +131,11 @@ async fn start_scan(
     if let Ok(mut last) = scans.last.lock() {
         *last = None;
     }
+    // A plan from the old tree must not be cleaned after a new scan.
+    scans.generation.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut plan) = scans.plan.lock() {
+        *plan = None;
+    }
 
     let done = Arc::new(AtomicBool::new(false));
     let _stop_ticker = StopFlag(Arc::clone(&done));
@@ -121,17 +153,21 @@ async fn start_scan(
     let started = Instant::now();
     let result = {
         let (root, progress) = (root.clone(), Arc::clone(&progress));
+        let base = below_drive(&root);
         // The hints on opening are read with the scan, so the folder view needs no second wait.
         tauri::async_runtime::spawn_blocking(move || {
-            scan_best(Path::new(&root), &progress).map(|found| (found, History::gather()))
+            scan_best(Path::new(&root), &progress).map(|found| {
+                let totals = category_totals(&found.0, &base);
+                (found, History::gather(), totals)
+            })
         })
         .await
     };
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
-        Ok(Ok(((tree, method), history))) => {
+        Ok(Ok(((tree, method), history, totals))) => {
             let (drive, base) = (drive_of(&root), below_drive(&root));
-            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method);
+            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method, totals);
             if let Ok(mut last) = scans.last.lock() {
                 *last = Some(Arc::new(LastScan {
                     tree,
@@ -202,21 +238,243 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 }
 
 /// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
-/// Errors: `no_scan`, `failed`.
+/// `only` keeps to one group of the overview. Errors: `no_scan`, `failed`.
 #[tauri::command]
-async fn biggest_files(scans: State<'_, Scans>) -> Result<Vec<FileHit>, String> {
+async fn biggest_files(
+    scans: State<'_, Scans>,
+    only: Option<Category>,
+) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
-        largest_files(&last.tree, &last.place(&last.base), LARGEST_FILES_LIMIT)
+        largest_files(
+            &last.tree,
+            &last.place(&last.base),
+            LARGEST_FILES_LIMIT,
+            only,
+        )
     })
     .await
     .map_err(|_| "failed".to_owned())
 }
 
+/// How many of each group's biggest items the screen lists.
+const CLEANUP_SHOWN: usize = 200;
+
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The person's own folder, `C:\Users\artur`, from `USERPROFILE`. Only that profile is ever
+/// cleaned; without it, none is.
+fn own_profile() -> Option<String> {
+    let profile = std::env::var("USERPROFILE").ok()?;
+    let below = below_drive(&profile);
+    let plain = !drive_of(&profile).is_empty()
+        && below.len() == 2
+        && below[0].eq_ignore_ascii_case("Users");
+    plain.then_some(profile)
+}
+
+/// What the last scan found that can be cleaned, grouped for the screen. Errors: `no_scan`,
+/// `stale` (a new scan started meanwhile), `rescan` (this tree was already cleaned),
+/// `other_user` (the program runs as another account than the one signed in), `failed`.
+#[tauri::command]
+async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
+    // As another account the profile and the Recycle Bin would be that account's, not the
+    // person's at the screen.
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
+    let generation = scans.generation.load(Ordering::SeqCst);
+    if scans.cleaned.load(Ordering::SeqCst) == generation {
+        return Err("rescan".into());
+    }
+    let last = last_scan(&scans)?;
+    let found = {
+        let last = Arc::clone(&last);
+        tauri::async_runtime::spawn_blocking(move || {
+            let profile = own_profile();
+            plan(
+                &last.tree,
+                &last.drive,
+                &last.base,
+                profile.as_deref(),
+                now_seconds(),
+            )
+        })
+        .await
+        .map_err(|_| "failed".to_owned())?
+    };
+    let groups = summarize(&found, CLEANUP_SHOWN);
+    let mut kept = scans.plan.lock().map_err(|_| "failed".to_owned())?;
+    // Kept only if this is still the newest scan's tree.
+    let current = scans.last.lock().map_err(|_| "failed".to_owned())?;
+    let same_tree = current.as_ref().is_some_and(|now| Arc::ptr_eq(now, &last));
+    if !same_tree || scans.generation.load(Ordering::SeqCst) != generation {
+        *kept = None;
+        return Err("stale".into());
+    }
+    let token = scans.plans.fetch_add(1, Ordering::SeqCst) + 1;
+    *kept = Some(KeptPlan {
+        token,
+        generation,
+        found: Arc::new(found),
+    });
+    Ok(CleanupOffer {
+        generation: token,
+        groups,
+    })
+}
+
+/// How far a clean-up has got, for the window.
+#[derive(Clone, serde::Serialize)]
+struct CleanupProgress {
+    done: usize,
+    total: usize,
+}
+
+/// Sends the chosen items of the plan numbered `generation` to the Recycle Bin, one at a time, each
+/// checked again first. Ids that are not in the plan are ignored and each id counts once. The plan
+/// is used up: the next clean-up needs a new one. Sends `cleanup-progress` events while it runs, and
+/// `cancel_cleanup` stops it. Errors: `no_plan` (none, or an older one),
+/// `failed`.
+#[tauri::command]
+async fn recycle_items(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    generation: u64,
+    ids: Vec<usize>,
+) -> Result<Outcome, String> {
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
+    let found = {
+        let mut kept = scans.plan.lock().map_err(|_| "failed".to_owned())?;
+        match kept.take() {
+            Some(plan) if plan.token == generation => {
+                // Whatever comes of it, that tree's sizes are out of date now.
+                scans.cleaned.store(plan.generation, Ordering::SeqCst);
+                scans.stop_cleanup.store(false, Ordering::SeqCst);
+                plan.found
+            }
+            other => {
+                *kept = other;
+                return Err("no_plan".into());
+            }
+        }
+    };
+    let worker = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut ids = ids;
+        ids.sort_unstable();
+        ids.dedup();
+        let chosen: Vec<&Candidate> = ids.iter().filter_map(|&id| found.get(id)).collect();
+        let profile = own_profile();
+        let checks = Checks {
+            on_fixed_drive: &is_fixed,
+            profile: profile.as_deref(),
+        };
+        let total = chosen.len();
+        let mut told: Option<Instant> = None;
+        recycle(
+            &chosen,
+            now_seconds(),
+            &checks,
+            send_to_recycle_bin,
+            |done| {
+                if told.is_none_or(|at| at.elapsed() >= PROGRESS_EVERY) {
+                    told = Some(Instant::now());
+                    // The window may be closing; a lost progress event does no harm.
+                    let _ = worker.emit("cleanup-progress", CleanupProgress { done, total });
+                }
+                !worker.state::<Scans>().stop_cleanup.load(Ordering::SeqCst)
+            },
+        )
+    })
+    .await
+    .map_err(|_| "failed".to_owned())
+}
+
+/// Stops the running clean-up after the item it is on. What is in the Recycle Bin stays there.
+#[tauri::command]
+fn cancel_cleanup(scans: State<'_, Scans>) {
+    scans.stop_cleanup.store(true, Ordering::SeqCst);
+}
+
+/// Opens the Recycle Bin in Windows. The program itself never empties it.
+#[tauri::command]
+async fn open_recycle_bin() -> bool {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(cleaner_core::clean::open_recycle_bin)
+            .await
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+#[cfg(windows)]
+fn send_to_recycle_bin(path: &Path) -> Result<(), Why> {
+    cleaner_core::clean::to_recycle_bin(path)
+}
+
+/// Outside Windows there is no Recycle Bin, so nothing is ever deleted.
+#[cfg(not(windows))]
+fn send_to_recycle_bin(_path: &Path) -> Result<(), Why> {
+    Err(Why::NoRoom)
+}
+
+/// Looking for a new version must not hold up the start for long, for example on a poor connection.
+const UPDATE_CHECK_LIMIT: Duration = Duration::from_secs(4);
+const UPDATE_DOWNLOAD_LIMIT: Duration = Duration::from_secs(180);
+
+/// The new version found at start, kept until it is installed.
+#[derive(Default)]
+struct FoundUpdate(Mutex<Option<Update>>);
+
+/// The number of a newer published version, if there is one. Never for another account than the one
+/// signed in: the installer would put the program into that account's profile.
+#[tauri::command]
+async fn find_update(app: AppHandle, found: State<'_, FoundUpdate>) -> Result<Option<String>, ()> {
+    if !runs_as_signed_in_person() {
+        return Ok(None);
+    }
+    // No connection or no published version yet is no reason to trouble the person.
+    let Ok(updater) = app.updater_builder().timeout(UPDATE_CHECK_LIMIT).build() else {
+        return Ok(None);
+    };
+    let update = updater.check().await.ok().flatten();
+    let version = update.as_ref().map(|u| u.version.clone());
+    if let Ok(mut kept) = found.0.lock() {
+        *kept = update;
+    }
+    Ok(version)
+}
+
+/// Downloads the found version, checks its signature and starts its installer, which closes this
+/// program and opens the new one. So it only returns when that failed: `failed`.
+#[tauri::command]
+async fn install_update(found: State<'_, FoundUpdate>) -> Result<(), String> {
+    let kept = found.0.lock().map_err(|_| "failed".to_owned())?.clone();
+    let mut update = kept.ok_or_else(|| "failed".to_owned())?;
+    update.timeout = Some(UPDATE_DOWNLOAD_LIMIT);
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|_| "failed".to_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Scans::default())
+        .manage(FoundUpdate::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
             list_drives,
@@ -225,6 +483,12 @@ pub fn run() {
             fast_mode,
             restart_as_admin,
             folder_entries,
+            cleanup_plan,
+            recycle_items,
+            cancel_cleanup,
+            open_recycle_bin,
+            find_update,
+            install_update,
             biggest_files
         ])
         .run(tauri::generate_context!())

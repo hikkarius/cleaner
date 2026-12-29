@@ -17,35 +17,35 @@
     border-radius: 999px;
     font-size: 12px;
     white-space: nowrap;
-    background: #1e232d;
-    color: #c8cdd6;
+    background: var(--bg);
+    color: var(--muted);
   }
 
   .dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: #6b7280;
+    background: var(--muted);
   }
 
   .safe {
-    color: #86efac;
+    color: var(--safe);
   }
   .safe .dot {
-    background: #22c55e;
+    background: var(--safe);
   }
 
   .review {
-    color: #fcd34d;
+    color: var(--warn);
   }
   .review .dot {
-    background: #f59e0b;
+    background: var(--warn);
   }
 
   .keep {
-    color: #fca5a5;
+    color: var(--keep);
   }
   .keep .dot {
-    background: #ef4444;
+    background: var(--keep);
   }
 </style>

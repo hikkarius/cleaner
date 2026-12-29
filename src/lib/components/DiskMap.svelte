@@ -3,12 +3,12 @@
   import { loadEntries, type Listing } from "$lib/scan";
   import { squarify } from "$lib/treemap";
   import Breadcrumbs from "./Breadcrumbs.svelte";
-  import { KINDS, REST, SAFETY_LABELS, type Kind } from "$lib/classes";
+  import { CATEGORIES, categoryOf, type Category } from "$lib/categories";
+  import { SAFETY_LABELS } from "$lib/classes";
 
   let { root, path = $bindable() }: { root: string; path: string[] } = $props();
 
-
-  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; colour: string; about: string };
+  type Piece = { key: string; name: string; bytes: number; folder: boolean; open: boolean; /** The CSS variable of its colour. */ colour: Category | "rest"; about: string };
 
   let listing = $state<Listing | null>(null);
   let missing = $state(false);
@@ -34,7 +34,7 @@
         bytes: e.bytes,
         folder: e.is_folder,
         open: e.is_folder && !e.unreadable,
-        colour: KINDS[e.class.kind].colour,
+        colour: categoryOf(e.class.kind),
         about: `${e.class.what} Позначка: ${SAFETY_LABELS[e.class.safety]}.`,
       },
     }));
@@ -42,7 +42,7 @@
       const name = `Ще ${listing.hidden_count.toLocaleString("uk-UA")} дрібних`;
       pieces.push({
         value: listing.hidden_bytes,
-        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: REST.colour, about: "" },
+        item: { key: "rest", name, bytes: listing.hidden_bytes, folder: false, open: false, colour: "rest", about: "" },
       });
     }
     return squarify(pieces, { x: 0, y: 0, w: width, h: height }).map((tile) => ({
@@ -52,12 +52,18 @@
     }));
   });
 
-  /** The kinds on screen now, biggest first, for the legend. */
+  /** The groups on screen now, biggest first, for the legend. */
   let legend = $derived.by(() => {
-    const totals = new Map<Kind, number>();
-    for (const e of listing?.entries ?? []) totals.set(e.class.kind, (totals.get(e.class.kind) ?? 0) + e.bytes);
-    const kinds = [...totals].sort((a, b) => b[1] - a[1]).map(([kind]) => KINDS[kind]);
-    return (listing?.hidden_bytes ?? 0) > 0 ? [...kinds, REST] : kinds;
+    const totals = new Map<Category, number>();
+    for (const e of listing?.entries ?? []) {
+      const category = categoryOf(e.class.kind);
+      totals.set(category, (totals.get(category) ?? 0) + e.bytes);
+    }
+    const groups: { colour: Category | "rest"; label: string }[] = [...totals]
+      .sort((a, b) => b[1] - a[1])
+      .map(([category]) => ({ colour: category, label: CATEGORIES[category].label }));
+    if ((listing?.hidden_bytes ?? 0) > 0) groups.push({ colour: "rest", label: "Дрібні записи разом" });
+    return groups;
   });
 
   function open(name: string) {
@@ -82,7 +88,7 @@
           style:top="{tile.y}px"
           style:width="{tile.w}px"
           style:height="{tile.h}px"
-          style:background={tile.item.colour}
+          style:--colour="var(--{tile.item.colour})"
           aria-label={tile.label}
           title={tile.label}
           onclick={() => open(tile.item.name)}
@@ -97,7 +103,7 @@
           style:top="{tile.y}px"
           style:width="{tile.w}px"
           style:height="{tile.h}px"
-          style:background={tile.item.colour}
+          style:--colour="var(--{tile.item.colour})"
           aria-label={tile.label}
           title={tile.label}
         >
@@ -108,8 +114,8 @@
   </div>
   {#if legend.length > 0}
     <ul class="legend" aria-label="Кольори карти">
-      {#each legend as kind (kind.label)}
-        <li><span class="swatch" style:background={kind.colour} aria-hidden="true"></span>{kind.label}</li>
+      {#each legend as group (group.colour)}
+        <li><span class="swatch" style:--colour="var(--{group.colour})" aria-hidden="true"></span>{group.label}</li>
       {/each}
     </ul>
   {/if}
@@ -119,10 +125,11 @@
 <style>
   .map {
     position: relative;
-    height: 420px;
+    flex: 1;
+    min-height: 420px;
     border-radius: 10px;
     overflow: hidden;
-    background: #13161c;
+    background: var(--bg);
   }
 
   .tile {
@@ -135,9 +142,10 @@
     padding: 0;
     border: 0;
     /* An edge that takes no space, so even a 1 px tile keeps exactly its own slot. */
-    box-shadow: inset 0 0 0 1px #0e1014;
-    border-radius: 4px;
-    color: #e8eaf0;
+    box-shadow: inset 0 0 0 1px var(--bg);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--colour) var(--tile-share), var(--tile-base));
+    color: var(--text);
     font: inherit;
     text-align: left;
     overflow: hidden;
@@ -153,7 +161,7 @@
 
   button.tile:hover,
   button.tile:focus-visible {
-    outline: 2px solid #2dd4bf;
+    outline: 2px solid var(--accent);
     outline-offset: -2px;
   }
 
@@ -168,13 +176,6 @@
 
   .size {
     font-size: 12px;
-    color: #c8cdd6;
-  }
-
-  .quiet {
-    margin: 0;
-    color: #9aa3b2;
-    font-size: 13px;
   }
 
   .legend {
@@ -184,7 +185,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px 16px;
-    color: #c8cdd6;
+    color: var(--muted);
     font-size: 13px;
   }
 
@@ -198,6 +199,6 @@
     width: 12px;
     height: 12px;
     border-radius: 3px;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--colour) var(--tile-share), var(--tile-base));
   }
 </style>

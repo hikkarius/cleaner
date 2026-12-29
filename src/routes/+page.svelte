@@ -1,115 +1,285 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { loadAppInfo, type AppInfo } from "$lib/app-info";
-  import { loadDrives, type Drive } from "$lib/drives";
-  import { cancelScan, failureMessage, onScanProgress, startScan, type ScanProgress, type ScanSummary } from "$lib/scan";
-  import DriveCard from "$lib/components/DriveCard.svelte";
-  import ScanPanel from "$lib/components/ScanPanel.svelte";
-  import FastMode from "$lib/components/FastMode.svelte";
+  import type { Category } from "$lib/categories";
+  import { loadCleanup, type CleanupOffer, type NoOffer } from "$lib/cleanup";
+  import { driveLetter, driveName, loadDrives, type Drive } from "$lib/drives";
   import { loadFastMode } from "$lib/fast-mode";
+  import { formatBytes } from "$lib/format";
+  import { findUpdate, installUpdate, rememberTry, triedBefore } from "$lib/update";
+  import { firstDrive } from "$lib/overview";
+  import {
+    cancelScan,
+    failureMessage,
+    formatDuration,
+    onScanProgress,
+    startScan,
+    type ScanProgress,
+    type ScanSummary,
+  } from "$lib/scan";
+  import BiggestFiles from "$lib/components/BiggestFiles.svelte";
+  import CleanupPanel from "$lib/components/CleanupPanel.svelte";
+  import DiskMap from "$lib/components/DiskMap.svelte";
+  import DriveBar from "$lib/components/DriveBar.svelte";
+  import FolderView from "$lib/components/FolderView.svelte";
+  import Overview from "$lib/components/Overview.svelte";
+  import ScanStatus from "$lib/components/ScanStatus.svelte";
+  import Sidebar, { type View } from "$lib/components/Sidebar.svelte";
+
+  const TITLES: Record<View, string> = {
+    home: "Диск",
+    map: "Карта диска",
+    files: "Найбільші файли на",
+    clean: "Що можна прибрати з",
+  };
 
   let info = $state<AppInfo | null>(null);
   let drives = $state<Drive[]>([]);
   let loading = $state(true);
   let fast = $state<boolean | null>(null);
 
-  let scanRoot = $state<string | null>(null);
+  /** A newer version that did not install by itself; the menu offers it. */
+  let newer = $state<string | null>(null);
+  /** The version being installed now; the program closes and opens again. */
+  let updating = $state<string | null>(null);
+
+  let view = $state<View>("home");
+  let root = $state("");
   let scanning = $state(false);
+  let stopping = $state(false);
+  let cleaning = $state(false);
   let progress = $state<ScanProgress | null>(null);
   let summary = $state<ScanSummary | null>(null);
   let message = $state("");
+  /** What can be cleaned; kept here so every screen speaks of the same offer. */
+  let offer = $state<CleanupOffer | NoOffer | null | undefined>(undefined);
 
-  async function scan(root: string) {
-    scanRoot = root;
+  /** The folder open on the map and in the list. */
+  let path = $state<string[]>([]);
+  let asList = $state(false);
+  let category = $state<Category | null>(null);
+  /** The drive to scan as soon as the running scan stops. */
+  let next: string | null = null;
+
+  let drive = $derived(drives.find((d) => d.root === root));
+  let others = $derived(drives.filter((d) => d.root !== root));
+
+  async function loadOffer() {
+    const of = summary;
+    offer = undefined;
+    const found = await loadCleanup();
+    if (of === summary) offer = found; // else another scan has started since
+  }
+
+  async function scan(wanted: string) {
+    if (scanning) {
+      next = wanted;
+      await stop();
+      return;
+    }
+    root = wanted;
     scanning = true;
     progress = null;
     summary = null;
+    offer = undefined;
     message = "";
-    let stop: (() => void) | undefined;
+    path = [];
+    category = null;
+    let unlisten: (() => void) | undefined;
     try {
-      stop = await onScanProgress((p) => (progress = p));
-      const outcome = await startScan(root);
+      unlisten = await onScanProgress((p) => (progress = p));
+      const outcome = await startScan(wanted);
+      // Free space may have changed since the last look, for example after emptying the Recycle Bin.
+      const fresh = await loadDrives();
+      if (fresh.length > 0) drives = fresh;
       if (outcome.ok) summary = outcome.summary;
       else message = failureMessage(outcome.failure);
     } catch {
       message = failureMessage("failed");
     } finally {
-      stop?.();
+      unlisten?.();
       scanning = false;
+      stopping = false;
+    }
+    if (next !== null) {
+      const then = next;
+      next = null;
+      await scan(then);
+    } else if (summary) {
+      await loadOffer();
     }
   }
 
+  async function stop() {
+    stopping = true;
+    await cancelScan();
+  }
+
+  function show(wanted: View) {
+    category = null;
+    view = wanted;
+  }
+
+  async function update(version: string) {
+    updating = version;
+    rememberTry(version);
+    await installUpdate();
+    // Still here, so it failed: go on with this version.
+    updating = null;
+    newer = version;
+  }
+
   onMount(async () => {
+    const looking = findUpdate();
     [info, drives, fast] = await Promise.all([loadAppInfo(), loadDrives(), loadFastMode()]);
     loading = false;
+    const version = await looking;
+    // One try by itself for each version, so a broken installer cannot restart the program for ever.
+    if (version && triedBefore(version)) newer = version;
+    else if (version) await update(version);
+    const first = firstDrive(drives);
+    if (first) await scan(first.root);
   });
 </script>
 
-<main>
-  <header>
-    <div>
-      <h1>Огляд дисків</h1>
-      <p>{info ? `${info.name} ${info.version}` : "Чистильник"}</p>
-    </div>
-  </header>
-
-  {#if fast !== null}
-    <FastMode enabled={fast} />
-  {/if}
-
-  {#if loading}
-    <p class="note">Дивлюся, які диски є…</p>
-  {:else if drives.length === 0}
-    <p class="note">Дисків не видно. Їх показує лише вікно програми у Windows.</p>
-  {:else}
-    <section aria-label="Диски" class="drives">
-      {#each drives as drive (drive.root)}
-        <DriveCard {drive} {scanning} onscan={scan} />
-      {/each}
-    </section>
-    {#if scanRoot}
-      {#key summary}
-        <ScanPanel root={scanRoot} {progress} {summary} {message} fast={fast === true} oncancel={cancelScan} />
-      {/key}
+<div class="app">
+  <Sidebar {view} {fast} busy={cleaning || updating !== null} {newer} onview={show} onupdate={update} />
+  <main>
+    {#if updating}
+      <h1>Оновлюю до {updating}</h1>
+      <p role="status">Програма закриється й сама відкриється новою. Це до хвилини.</p>
+    {:else if loading}
+      <p class="quiet">Дивлюся, які диски є…</p>
+    {:else if !drive}
+      <h1>Чистильник</h1>
+      <p class="quiet">Дисків не видно. Їх показує лише вікно програми у Windows.</p>
     {:else}
-      <p class="note">Натисни «Сканувати», щоб побачити, що займає диск. Програма нічого не змінює і не видаляє.</p>
+      <header>
+        <h1 title={driveName(drive)}>{TITLES[view]} {driveLetter(drive)}</h1>
+        {#each others as other (other.root)}
+          <button type="button" class="btn" disabled={cleaning || stopping} title={driveName(other)} onclick={() => scan(other.root)}>
+            {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
+          </button>
+        {/each}
+        {#if scanning}
+          <button type="button" class="btn" disabled={stopping} onclick={stop}>Зупинити</button>
+        {:else}
+          <button type="button" class="btn" disabled={cleaning} onclick={() => scan(root)}>Сканувати знову</button>
+        {/if}
+      </header>
+
+      {#if view === "home"}
+        <DriveBar {drive} categories={summary?.categories ?? null} />
+      {/if}
+
+      {#if scanning}
+        <ScanStatus {root} {progress} fast={fast === true} {stopping} />
+      {:else if !summary}
+        <p role="status">{message}</p>
+      {:else if view === "home"}
+        <Overview
+          {drive}
+          {summary}
+          {offer}
+          onclean={() => show("clean")}
+          oncategory={(chosen) => {
+            view = "files";
+            category = chosen;
+          }}
+        />
+        <p class="quiet foot">
+          Прочитано {summary.file_count.toLocaleString("uk-UA")} файлів за {formatDuration(summary.elapsed_ms)}{info
+            ? ` · ${info.name} ${info.version}`
+            : ""}
+        </p>
+      {:else if view === "map"}
+        <div class="switch" role="group" aria-label="Як показати">
+          <button type="button" aria-pressed={!asList} onclick={() => (asList = false)}>Карта</button>
+          <button type="button" aria-pressed={asList} onclick={() => (asList = true)}>Список</button>
+        </div>
+        {#if asList}
+          <FolderView {root} bind:path />
+        {:else}
+          <DiskMap {root} bind:path />
+        {/if}
+      {:else if view === "files"}
+        <BiggestFiles
+          {root}
+          categories={summary.categories.map((c) => c.category)}
+          bind:category
+          onopen={(folders) => {
+            path = folders;
+            asList = true;
+            view = "map";
+          }}
+        />
+      {:else}
+        <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
+      {/if}
     {/if}
-  {/if}
-</main>
+  </main>
+</div>
 
 <style>
-  :global(body) {
-    margin: 0;
-    background: #0e1014;
-    color: #e8eaf0;
-    font-family: Inter, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-    font-size: 14px;
+  .app {
+    display: flex;
+    min-height: 100vh;
   }
 
   main {
-    min-height: 100vh;
+    flex: 1;
+    min-width: 0;
     box-sizing: border-box;
-    padding: 28px;
+    padding: 18px 32px 12px 20px;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 12px;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
   }
 
   h1 {
     margin: 0;
-    font-size: 28px;
+    font-size: 26px;
     font-weight: 600;
   }
 
-  header p,
-  .note {
-    margin: 4px 0 0;
-    color: #9aa3b2;
+  header h1 {
+    flex: 1;
   }
 
-  .drives {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 16px;
+  .foot {
+    margin-top: auto;
+  }
+
+  .switch {
+    align-self: flex-start;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--track);
+  }
+
+  .switch button {
+    min-height: 38px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .switch button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
   }
 </style>

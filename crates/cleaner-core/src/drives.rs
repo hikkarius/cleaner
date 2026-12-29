@@ -76,6 +76,21 @@ pub fn list_drives() -> Vec<Drive> {
     drives
 }
 
+/// Whether the drive at `root` (`C:\\`) is a fixed disk inside the computer, the only kind with a
+/// Recycle Bin Windows always keeps. A letter made with `subst` for a folder is not: Windows says
+/// "fixed" for it but keeps no Recycle Bin there. `false` outside Windows.
+pub fn is_fixed(root: &str) -> bool {
+    #[cfg(windows)]
+    {
+        win32::kind(root) == Some(DriveKind::Fixed) && !win32::is_subst(root)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = root;
+        false
+    }
+}
+
 /// Splits the buffer of `GetLogicalDriveStringsW`: roots separated by NUL, ending with an empty one.
 #[cfg(any(windows, test))]
 fn split_drive_strings(buffer: &[u16]) -> Vec<String> {
@@ -99,11 +114,39 @@ mod win32 {
     use super::{Drive, DriveKind, from_wide, split_drive_strings};
     use windows::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
+        QueryDosDeviceW,
     };
     use windows::core::PCWSTR;
 
     pub fn list() -> Vec<Drive> {
         roots().iter().filter_map(|root| describe(root)).collect()
+    }
+
+    /// Windows' kind of the drive at `root` (`C:\\`).
+    pub fn kind(root: &str) -> Option<DriveKind> {
+        let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
+        // SAFETY: `wide` is NUL-terminated and outlives the call.
+        DriveKind::from_win32(unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) })
+    }
+
+    /// Whether the letter of `root` is a `subst` of a folder: its device then reads `\??\C:\…`
+    /// instead of a disk's `\Device\HarddiskVolume…`. Unknown counts as yes.
+    pub fn is_subst(root: &str) -> bool {
+        let Some(letter) = root.get(..2) else {
+            return true;
+        };
+        let wide: Vec<u16> = letter.encode_utf16().chain(Some(0)).collect();
+        let mut target = vec![0u16; 1024];
+        // SAFETY: `wide` is NUL-terminated, `target` is valid and the call is given its length.
+        let written = unsafe { QueryDosDeviceW(PCWSTR(wide.as_ptr()), Some(&mut target)) } as usize;
+        if written == 0 {
+            return true;
+        }
+        let first = target[..written.min(target.len())]
+            .split(|&c| c == 0)
+            .next()
+            .unwrap_or(&[]);
+        String::from_utf16_lossy(first).starts_with(r"\??\")
     }
 
     fn roots() -> Vec<String> {

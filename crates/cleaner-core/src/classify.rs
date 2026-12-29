@@ -574,7 +574,7 @@ pub fn classify(path: &[String], is_folder: bool) -> Class {
         return UNKNOWN;
     };
     let place = best_place(path);
-    let named = deepest_name(path);
+    let named = deepest_name(path, is_folder);
     let extension = if is_folder {
         None
     } else {
@@ -607,7 +607,12 @@ pub fn classify(path: &[String], is_folder: bool) -> Class {
                 safety: rule.safety,
                 what: rule.what,
             },
-            None if in_downloads(rule) && extension.is_some_and(|c| c.kind == Kind::Programs) => {
+            // Only an installer lying straight in Downloads: one in a folder there may be part of
+            // something the person keeps.
+            None if in_downloads(rule)
+                && path.len() == rule.pattern.len() + 1
+                && extension.is_some_and(|c| c.kind == Kind::Programs) =>
+            {
                 INSTALLER
             }
             None => extension.map_or(
@@ -682,14 +687,24 @@ fn fits(rule: &PlaceRule, path: &[String]) -> bool {
             })
 }
 
-/// The deepest folder on the path (or the thing itself) that a name rule knows, with its depth.
-fn deepest_name(path: &[String]) -> Option<(usize, Class)> {
-    path.iter().enumerate().rev().find_map(|(depth, segment)| {
-        NAMES
-            .iter()
-            .find(|rule| rule.name.eq_ignore_ascii_case(segment))
-            .map(|rule| (depth, rule.class))
-    })
+/// The deepest folder on the path (or the thing itself, when it is a folder) that a name rule
+/// knows, with its depth. Name rules are for folders: a file called `__pycache__` is just a file.
+fn deepest_name(path: &[String], is_folder: bool) -> Option<(usize, Class)> {
+    let folders = if is_folder {
+        path
+    } else {
+        &path[..path.len().saturating_sub(1)]
+    };
+    folders
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(depth, segment)| {
+            NAMES
+                .iter()
+                .find(|rule| rule.name.eq_ignore_ascii_case(segment))
+                .map(|rule| (depth, rule.class))
+        })
 }
 
 fn extension_class(name: &str) -> Option<Class> {
@@ -763,6 +778,8 @@ mod tests {
     #[test]
     fn installers_in_downloads_are_named_so() {
         assert_eq!(file("Users\\artur\\Downloads\\setup.exe"), INSTALLER);
+        assert_ne!(file("Users\\artur\\Downloads\\tools\\setup.exe"), INSTALLER);
+        assert_ne!(file("Users\\artur\\code\\__pycache__").safety, Safety::Safe);
         let zip = file("Users\\artur\\Downloads\\photos.zip");
         assert_eq!((zip.kind, zip.safety), (Kind::Archives, Safety::Review));
         let other = file("Users\\artur\\Downloads\\notes.xyz");

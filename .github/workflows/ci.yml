@@ -1,10 +1,8 @@
 name: CI
 
-# Every pull request to main, every push to main, and before every release (release.yml calls this workflow).
+# Every pull request to main, and every merge into main through release.yml, which calls this workflow.
 on:
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   workflow_call:
   workflow_dispatch:
@@ -54,7 +52,7 @@ jobs:
   windows:
     name: Windows (whole app, Clippy and tests)
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -73,3 +71,13 @@ jobs:
       - run: cargo test --workspace -- --nocapture
         env:
           CLEANER_REQUIRE_ELEVATED: "1"
+      # A trial installer, so a change can be tried on a real computer before it is merged.
+      - if: github.event_name == 'pull_request'
+        run: npm run tauri build
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7

@@ -1,25 +1,49 @@
 <script lang="ts">
+  import { CATEGORIES, type Category } from "$lib/categories";
   import { formatBytes } from "$lib/format";
   import { joinPath, loadBiggestFiles, type FileHit } from "$lib/scan";
   import { openedLine } from "$lib/opened";
   import SafetyMark from "./SafetyMark.svelte";
 
-  let { root, onopen }: { root: string; onopen: (folders: string[]) => void } = $props();
+  let {
+    root,
+    categories,
+    category = $bindable(),
+    onopen,
+  }: {
+    root: string;
+    /** The groups that have files, biggest first. */
+    categories: Category[];
+    /** The group shown now; null shows them all. */
+    category: Category | null;
+    onopen: (folders: string[]) => void;
+  } = $props();
 
   let files = $state<FileHit[] | null>(null);
   const now = Date.now() / 1000;
 
   $effect(() => {
-    loadBiggestFiles().then((result) => (files = result));
+    const wanted = category;
+    files = null;
+    loadBiggestFiles(wanted).then((result) => {
+      if (wanted === category) files = result; // else the person has already chosen another group
+    });
   });
 </script>
+
+<div class="filter" role="group" aria-label="Що показати">
+  <button type="button" aria-pressed={category === null} onclick={() => (category = null)}>Усе</button>
+  {#each categories as item (item)}
+    <button type="button" aria-pressed={category === item} onclick={() => (category = item)}>{CATEGORIES[item].label}</button>
+  {/each}
+</div>
 
 {#if files === null}
   <p class="quiet">Шукаю найбільші файли…</p>
 {:else if files.length === 0}
   <p class="quiet">Файлів не знайдено.</p>
 {:else}
-  <ol class="rows">
+  <ol class="rows card">
     {#each files as file, i (i)}
       <li>
         <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
@@ -39,16 +63,34 @@
 {/if}
 
 <style>
-  .quiet {
-    margin: 0;
-    color: #9aa3b2;
-    font-size: 13px;
+  .filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .filter button {
+    min-height: 40px;
+    padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--control);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .filter button[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
   }
 
   .rows {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 8px;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -66,14 +108,14 @@
     border: 0;
     border-radius: 8px;
     background: transparent;
-    color: #e8eaf0;
+    color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
   }
 
   .row:hover {
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--hover);
   }
 
   .text {
@@ -91,7 +133,7 @@
   }
 
   .where {
-    color: #9aa3b2;
+    color: var(--muted);
     font-size: 12px;
   }
 

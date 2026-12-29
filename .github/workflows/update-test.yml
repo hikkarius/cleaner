@@ -1,0 +1,38 @@
+name: Update test
+
+# Proves on real Windows that an installed copy replaces itself with a newer version and opens again.
+# It uses its own throwaway key and a local server, never the real ones.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src-tauri/**"
+      - "src/lib/update.ts"
+      - "src/routes/+page.svelte"
+      - "scripts/test-update.ps1"
+      - ".github/workflows/update-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    name: An installed copy updates itself
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+      - run: ./scripts/test-update.ps1
+        shell: pwsh

@@ -17,11 +17,19 @@
         "width": 1280,
         "height": 800,
         "minWidth": 960,
-        "minHeight": 640
+        "minHeight": 640,
+        "theme": "Dark",
+        "backgroundColor": "#1c1d22"
       }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgwMTAxN0JGQkFDRTdCNEUKUldST2U4NjZ2eGNRZ0ZGRW1VM3gyK1VWV0pDNGhsTExsaE9oUlJRYVNwUmhuLzIxckkrU0Z1V3oK",
+      "endpoints": ["https://github.com/hikkarius/cleaner/releases/latest/download/latest.json"]
     }
   },
   "bundle": {
