@@ -112,3 +112,13 @@ test("files are looked for by name", async ({ window }) => {
   await expect(window.getByText("Стрім.mp4")).toBeVisible();
   expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toEqual({ only: null, named: "стрім" });
 });
+
+test("folders with thousands of small files are listed and open", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await window.getByRole("button", { name: "Багато дрібних" }).click();
+  await expect(window.getByText("дрібних файлів")).toBeVisible();
+  await window.getByRole("button", { name: "Відкрити: Іконки" }).click();
+  expect((await callsOf(window, "open_folder"))[0][1]).toEqual({ folders: ["Users", "a", "Pictures"], name: "Іконки" });
+  await window.getByRole("button", { name: "Дії: Іконки" }).click();
+  await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик" })).toBeEnabled();
+});

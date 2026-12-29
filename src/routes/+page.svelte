@@ -22,6 +22,7 @@
   } from "#lib/scan.ts";
   import BiggestFiles from "#lib/components/BiggestFiles.svelte";
   import CleanupPanel from "#lib/components/CleanupPanel.svelte";
+  import CrowdedFolders from "#lib/components/CrowdedFolders.svelte";
   import DiskMap from "#lib/components/DiskMap.svelte";
   import DriveBar from "#lib/components/DriveBar.svelte";
   import DuplicatesPanel from "#lib/components/DuplicatesPanel.svelte";
@@ -38,7 +39,7 @@
   const TITLES: Record<View, string> = {
     home: "Диск",
     map: "Карта диска",
-    files: "Найбільші файли на",
+    files: "Найбільше на",
     old: "Давно не відкривав на",
     personal: "Особисте на",
     clean: "Що можна прибрати з",
@@ -70,6 +71,8 @@
   /** The folder open on the map and in the list. */
   let path = $state<string[]>([]);
   let asList = $state(false);
+  /** «Найбільше» shows folders with thousands of small files instead of the biggest files. */
+  let crowded = $state(false);
   let category = $state<Category | null>(null);
   let menu = $state<ItemMenu | null>(null);
   /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
@@ -220,6 +223,7 @@
           {moved}
           onclean={() => show("clean")}
           oncategory={(chosen) => {
+            crowded = false;
             view = "files";
             category = chosen;
           }}
@@ -240,18 +244,26 @@
           <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
         {/if}
       {:else if view === "files"}
-        <BiggestFiles
-          {root}
-          categories={summary.categories.map((c) => c.category)}
-          bind:category
-          {removed}
-          onmenu={(target, at) => menu?.open(target, at)}
-          onopen={(folders) => {
-            path = folders;
-            asList = true;
-            view = "map";
-          }}
-        />
+        <div class="switch" role="group" aria-label="Що показати">
+          <button type="button" aria-pressed={!crowded} onclick={() => (crowded = false)}>Великі файли</button>
+          <button type="button" aria-pressed={crowded} onclick={() => (crowded = true)}>Багато дрібних</button>
+        </div>
+        {#if crowded}
+          <CrowdedFolders {root} {removed} onmenu={(target, at) => menu?.open(target, at)} />
+        {:else}
+          <BiggestFiles
+            {root}
+            categories={summary.categories.map((c) => c.category)}
+            bind:category
+            {removed}
+            onmenu={(target, at) => menu?.open(target, at)}
+            onopen={(folders) => {
+              path = folders;
+              asList = true;
+              view = "map";
+            }}
+          />
+        {/if}
       {:else if view === "old"}
         <OldPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "personal"}
