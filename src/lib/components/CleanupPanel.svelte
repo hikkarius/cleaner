@@ -5,7 +5,7 @@
     cancelCleanup,
     chosenItems,
     chosenTotal,
-    closeBrowserHelps,
+    closeProgramsHelps,
     groupState,
     initialSelection,
     leftByReason,
@@ -132,8 +132,8 @@
     {/if}
     {#if outcome.left.length > 0}
       <h3>Лишилось на місці: {outcome.left.length.toLocaleString("uk-UA")}</h3>
-      {#if closeBrowserHelps(outcome.left)}
-        <p>Щоб прибрати кеш, закрий браузер, проскануй диск ще раз і повтори.</p>
+      {#if closeProgramsHelps(outcome.left)}
+        <p>Щоб прибрати кеш, закрий програму, якій він належить, проскануй диск ще раз і повтори.</p>
       {/if}
       <ul class="summary">
         {#each leftByReason(outcome.left) as { reason, bytes, items } (reason)}
