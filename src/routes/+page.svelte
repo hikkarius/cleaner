@@ -30,6 +30,7 @@
   import ItemMenu from "#lib/components/ItemMenu.svelte";
   import Overview from "#lib/components/Overview.svelte";
   import LeftoversCard from "#lib/components/LeftoversCard.svelte";
+  import PersonalPanel from "#lib/components/PersonalPanel.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
   import Sidebar, { type View } from "#lib/components/Sidebar.svelte";
 
@@ -37,6 +38,7 @@
     home: "Диск",
     map: "Карта диска",
     files: "Найбільші файли на",
+    personal: "Особисте на",
     clean: "Що можна прибрати з",
     twins: "Однакові файли на",
     history: "Історія прибирань",
@@ -71,6 +73,8 @@
   /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
   let removed = $state(0);
   let moved = $state(0);
+  /** Goes up when the person changes what is personal. */
+  let sorted = $state(0);
   /** Kept here, so the search goes on while the person looks at another screen. */
   const twins = new DuplicateSearch();
   const leftovers = new Leftovers();
@@ -246,6 +250,8 @@
             view = "map";
           }}
         />
+      {:else if view === "personal"}
+        <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "twins"}
         <DuplicatesPanel
           search={twins}
@@ -263,6 +269,12 @@
     <ItemMenu
       bind:this={menu}
       {root}
+      onsorted={() => {
+        sorted += 1;
+        // Marks set before may cover what is personal now.
+        twins.reset();
+        if (offer !== "rescan") void loadOffer();
+      }}
       onremoved={(target, remaining) => {
         twins.drop([joinPath(root, [...target.folders, target.name])]);
         afterMove(target.bytes, remaining);

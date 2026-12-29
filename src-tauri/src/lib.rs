@@ -17,16 +17,18 @@ use cleaner_core::history::{self, Gone, Past, Record};
 use cleaner_core::in_use::InUse;
 use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
+use cleaner_core::personal::{self, Choices, Personal, Theme};
 use cleaner_core::pick::{Picked, around, recycle_picked, refusal};
 use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
     largest_files, list_entries,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// How many entries of one folder the folder view gets at most.
@@ -78,6 +80,8 @@ struct LastScan {
     began: u64,
     /// The equal files found last; only these can go through `recycle_duplicates`.
     twins: Mutex<Arc<Vec<Twins>>>,
+    /// The personal folders, looked for when first asked and again after a change.
+    personal: Mutex<Option<Arc<Personal>>>,
 }
 
 impl LastScan {
@@ -115,6 +119,25 @@ impl LastScan {
         let mut below: Vec<String> = self.base.iter().chain(folders).cloned().collect();
         below.push(name.to_owned());
         below
+    }
+
+    /// The personal folders of this scan.
+    fn personal(&self, app: &AppHandle) -> Option<Arc<Personal>> {
+        let mut kept = self.personal.lock().ok()?;
+        if kept.is_none() {
+            let choices = Choices::read(&data_file(app, PERSONAL)?);
+            let tree = self.tree.read().ok()?;
+            let found = Personal::find(&tree, &self.place(&self.base), &choices);
+            *kept = Some(Arc::new(found));
+        }
+        kept.clone()
+    }
+
+    /// Has the personal folders looked for anew: the tree or the person's choices have changed.
+    fn forget_personal(&self) {
+        if let Ok(mut kept) = self.personal.lock() {
+            *kept = None;
+        }
     }
 
     /// Whether the rules let the person pick it.
@@ -248,6 +271,7 @@ async fn start_scan(
                     profile: own_profile(),
                     began,
                     twins: Mutex::default(),
+                    personal: Mutex::default(),
                 }));
             }
             Ok(summary)
@@ -357,7 +381,7 @@ fn own_profile() -> Option<String> {
 /// `stale` (a new scan started meanwhile), `rescan` (this tree was already cleaned),
 /// `other_user` (the program runs as another account than the one signed in), `failed`.
 #[tauri::command]
-async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
+async fn cleanup_plan(app: AppHandle, scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
     // As another account the profile and the Recycle Bin would be that account's, not the
     // person's at the screen.
     if !runs_as_signed_in_person() {
@@ -371,8 +395,12 @@ async fn cleanup_plan(scans: State<'_, Scans>) -> Result<CleanupOffer, String> {
     let found = {
         let last = Arc::clone(&last);
         tauri::async_runtime::spawn_blocking(move || {
+            let personal = last.personal(&app).ok_or("failed")?;
             let tree = last.tree.read().map_err(|_| "failed")?;
-            Ok::<_, &str>(plan(&tree, &last.place(&last.base), now_seconds()))
+            let mut found = plan(&tree, &last.place(&last.base), now_seconds());
+            // What the person called personal is never offered, even a cache or an installer.
+            found.retain(|c| personal.theme_of(&c.path, c.is_folder).is_none());
+            Ok::<_, &str>(found)
         })
         .await
         .map_err(|_| "failed".to_owned())??
@@ -499,7 +527,8 @@ impl Remaining {
 
 /// Sends one thing of the last scan, picked by hand, to the Recycle Bin: `name` in the folder at
 /// `folders` from the scanned root down. The rules and the disk are asked again first. Takes it out
-/// of the scan too, and says what remains. Errors: a reason of [`Why`] (`changed`, `busy`, …),
+/// of the scan too, and says what remains. Something personal goes only when `reviewed`: the person has
+/// said that they looked through it. Errors: a reason of [`Why`] (`changed`, `busy`, …), `personal`,
 /// `no_scan`, `other_user`, `failed`.
 #[tauri::command]
 async fn recycle_entry(
@@ -507,23 +536,29 @@ async fn recycle_entry(
     scans: State<'_, Scans>,
     folders: Vec<String>,
     name: String,
+    reviewed: bool,
 ) -> Result<Remaining, String> {
     if !runs_as_signed_in_person() {
         return Err("other_user".into());
     }
     let last = last_scan(&scans)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let picked = last.find(&folders, &name).ok_or(Why::Changed)?;
+        let picked = last.find(&folders, &name).ok_or(Why::Changed.code())?;
         if !last.may_go(&folders, &name) {
-            return Err(Why::NotAllowed);
+            return Err(Why::NotAllowed.code());
+        }
+        let personal = last.personal(&app).ok_or("failed")?;
+        if !reviewed && personal.theme_of(&picked.path, picked.is_folder).is_some() {
+            return Err("personal");
         }
         let checks = Checks {
             on_fixed_drive: &is_fixed,
             profile: last.profile.as_deref(),
         };
-        recycle_picked(&picked, last.began, &checks, send_to_recycle_bin)?;
-        let mut tree = last.tree.write().map_err(|_| Why::Changed)?;
+        recycle_picked(&picked, last.began, &checks, send_to_recycle_bin).map_err(Why::code)?;
+        let mut tree = last.tree.write().map_err(|_| "failed")?;
         let bytes = tree.remove(&folders, &name).unwrap_or(0);
+        last.forget_personal();
         remember(
             &app,
             vec![Gone {
@@ -541,7 +576,7 @@ async fn recycle_entry(
     {
         *plan = None;
     }
-    result.map_err(|why| why.code().to_owned())
+    result.map_err(str::to_owned)
 }
 
 /// How much of the equal files' search is done, in bytes, for the window.
@@ -579,11 +614,13 @@ async fn find_duplicates(app: AppHandle, scans: State<'_, Scans>) -> Result<Foun
         });
     }
     let found = tauri::async_runtime::spawn_blocking(move || {
+        let personal = last.personal(&app).ok_or("failed")?;
         let files = {
             let tree = last.tree.read().map_err(|_| "failed")?;
             SameSize::of(&tree, &last.place(&last.base))
         };
-        let found = duplicates::find(files, &search).ok_or("stopped")?;
+        let mut found = duplicates::find(files, &search).ok_or("stopped")?;
+        found.note_personal(&personal);
         let mut twins = last.twins.lock().map_err(|_| "failed")?;
         *twins = Arc::new(found.groups.clone());
         Ok(found)
@@ -651,6 +688,7 @@ async fn recycle_duplicates(
         for twin in files.filter(|twin| outcome.gone.iter().any(|g| g.path == twin.path)) {
             tree.remove(&twin.folders, &twin.name);
         }
+        last.forget_personal();
         remember(&app, std::mem::take(&mut outcome.gone));
         Ok(CopiesMoved {
             outcome,
@@ -666,15 +704,20 @@ async fn recycle_duplicates(
     moved.map_err(str::to_owned)
 }
 
-/// Where the history of clean-ups lies: `%LOCALAPPDATA%\ua.hikkarius.cleaner\history.jsonl`.
-fn history_file(app: &AppHandle) -> Option<std::path::PathBuf> {
-    Some(app.path().app_local_data_dir().ok()?.join("history.jsonl"))
+/// The past clean-ups, and what the person said about personal folders.
+const HISTORY: &str = "history.jsonl";
+const PERSONAL: &str = "personal.jsonl";
+
+/// Where the program keeps the file `name`: in `%LOCALAPPDATA%\ua.hikkarius.cleaner`.
+fn data_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join(name))
 }
 
 /// Writes down what has just gone. The things are already in the Recycle Bin, so a history that
 /// can't be written is no reason to tell the person the clean-up failed.
 fn remember(app: &AppHandle, gone: Vec<Gone>) {
-    if let (Some(file), Some(record)) = (history_file(app), Record::new(now_seconds(), gone)) {
+    if let (Some(file), Some(record)) = (data_file(app, HISTORY), Record::new(now_seconds(), gone))
+    {
         let _ = history::add(&file, &record);
     }
 }
@@ -682,7 +725,7 @@ fn remember(app: &AppHandle, gone: Vec<Gone>) {
 /// Past clean-ups, newest first.
 #[tauri::command]
 async fn past_cleanups(app: AppHandle) -> Past {
-    let file = history_file(&app);
+    let file = data_file(&app, HISTORY);
     tauri::async_runtime::spawn_blocking(move || {
         file.map(|file| history::read(&file)).unwrap_or_default()
     })
@@ -703,14 +746,134 @@ async fn show_in_explorer(
         .is_some_and(|picked| reveal(&picked.path)))
 }
 
-#[cfg(windows)]
-fn reveal(path: &str) -> bool {
-    cleaner_core::pick::reveal(path)
+/// Opens a folder of the last scan in Windows Explorer. `false` when it could not.
+#[tauri::command]
+async fn open_folder(
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+    name: String,
+) -> Result<bool, String> {
+    let last = last_scan(&scans)?;
+    Ok(last
+        .find(&folders, &name)
+        .is_some_and(|picked| picked.is_folder && open(&picked.path)))
 }
+
+#[cfg(windows)]
+use cleaner_core::pick::{open_folder as open, reveal};
 
 #[cfg(not(windows))]
 fn reveal(_path: &str) -> bool {
     false
+}
+
+#[cfg(not(windows))]
+fn open(_path: &str) -> bool {
+    false
+}
+
+/// The personal folders of the last scan by theme. Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn personal_folders(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+) -> Result<Vec<personal::Group>, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || last.personal(&app).map(|p| p.groups()))
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| "failed".to_owned())
+}
+
+/// The theme of a thing of the last scan, if it is personal or holds something personal.
+/// Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn personal_theme(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+    name: String,
+) -> Result<Option<Theme>, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let picked = last.find(&folders, &name)?;
+        Some(
+            last.personal(&app)?
+                .theme_of(&picked.path, picked.is_folder),
+        )
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(|| "failed".to_owned())
+}
+
+/// Puts a folder of the last scan into `theme`, or takes it out of the personal ones.
+/// Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn set_personal(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+    name: String,
+    theme: Option<Theme>,
+) -> Result<(), String> {
+    let last = last_scan(&scans)?;
+    let picked = last.find(&folders, &name).filter(|p| p.is_folder);
+    let file = data_file(&app, PERSONAL);
+    let (Some(picked), Some(file)) = (picked, file) else {
+        return Err("failed".into());
+    };
+    Choices::add(&file, &picked.path, theme).map_err(|_| "failed".to_owned())?;
+    last.forget_personal();
+    Ok(())
+}
+
+/// Adds a folder of the last scan to the personal ones and says which theme it got: `folders` from the
+/// scanned root down to it. Errors: `no_scan`, `not_yours`, `failed`.
+#[tauri::command]
+async fn add_personal(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+) -> Result<Theme, String> {
+    let last = last_scan(&scans)?;
+    let theme = {
+        let tree = last.tree.read().map_err(|_| "failed".to_owned())?;
+        personal::theme_for(&tree, &last.place(&last.base), &folders)
+    };
+    let theme = theme.ok_or_else(|| "not_yours".to_owned())?;
+    let (name, up) = folders.split_last().ok_or_else(|| "not_yours".to_owned())?;
+    set_personal(app, scans, up.to_vec(), name.clone(), Some(theme)).await?;
+    Ok(theme)
+}
+
+/// Lets the person choose a folder in Windows' own window: its names from the scanned root down, or
+/// `None` when they closed it. Errors: `no_scan`, `elsewhere` (not in the last scan), `failed`.
+#[tauri::command]
+async fn choose_folder(
+    window: tauri::WebviewWindow,
+    scans: State<'_, Scans>,
+) -> Result<Option<Vec<String>>, String> {
+    let last = last_scan(&scans)?;
+    let dialog = window.dialog().file().set_parent(&window);
+    let chosen = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_folder())
+        .await
+        .map_err(|_| "failed".to_owned())?;
+    let Some(chosen) = chosen else {
+        return Ok(None);
+    };
+    let path = chosen.into_path().map_err(|_| "elsewhere".to_owned())?;
+    let path = path.to_string_lossy();
+    let below = below_drive(&path);
+    let tree = last.tree.read().map_err(|_| "failed".to_owned())?;
+    let folders = below.strip_prefix(last.base.as_slice());
+    let here = drive_of(&path).eq_ignore_ascii_case(&last.drive);
+    let known = folders.filter(|f| here && find_folder(&tree, f).is_some());
+    known
+        .map(|f| Some(f.to_vec()))
+        .ok_or_else(|| "elsewhere".into())
 }
 
 /// Asks Windows how much old updates take. Needs administrator rights and up to a few minutes.
@@ -834,6 +997,7 @@ async fn install_update(found: State<'_, FoundUpdate>) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Scans::default())
         .manage(FoundUpdate::default())
@@ -851,6 +1015,12 @@ pub fn run() {
             open_recycle_bin,
             recycle_entry,
             show_in_explorer,
+            open_folder,
+            personal_folders,
+            personal_theme,
+            set_personal,
+            add_personal,
+            choose_folder,
             past_cleanups,
             look_at_leftovers,
             clean_leftovers,

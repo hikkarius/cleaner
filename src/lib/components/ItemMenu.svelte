@@ -2,16 +2,20 @@
   import { tick } from "svelte";
   import { openRecycleBin } from "#lib/cleanup.ts";
   import { formatBytes } from "#lib/format.ts";
-  import { menuPlace, recycleEntry, REFUSALS, showInExplorer, type At, type Target } from "#lib/pick.ts";
+  import { addPersonal, setPersonal, themeOf, THEMES, type Theme } from "#lib/personal.ts";
+  import { menuPlace, openFolder, recycleEntry, REFUSALS, showInExplorer, type At, type Target } from "#lib/pick.ts";
   import { joinPath, type ScanSummary } from "#lib/scan.ts";
 
   let {
     root,
     onremoved,
+    onsorted,
   }: {
     root: string;
     /** The thing is in the Recycle Bin; `remaining` is what the disk holds now. */
     onremoved: (target: Target, remaining: Partial<ScanSummary>) => void;
+    /** A folder has become personal, moved to another theme or is personal no more. */
+    onsorted: () => void;
   } = $props();
 
   let menu = $state<HTMLDivElement | null>(null);
@@ -20,6 +24,12 @@
   let place = $state<At>({ x: 0, y: 0 });
   let moving = $state(false);
   let failure = $state("");
+  /** The theme of a personal thing; null for any other. */
+  let theme = $state<Theme | null>(null);
+  /** Whether the menu shows the themes to choose from. */
+  let choosing = $state(false);
+  /** The person says that they looked through a personal thing. */
+  let reviewed = $state(false);
   /** A line at the bottom of the window about what has just been done. */
   let note = $state<{ text: string; bin: boolean } | null>(null);
 
@@ -30,14 +40,26 @@
 
   /** Opens the menu for `of`, near `at`. */
   export async function open(of: Target, at: At) {
+    choosing = false;
+    theme = await themeOf(of);
     target = of;
     await tick();
     // The end of a press closes any menu opened during it, so the menu waits for that end.
     if (pressed) await new Promise<void>((done) => addEventListener("pointerup", () => setTimeout(done), { once: true }));
     if (!menu) return;
     menu.showPopover();
-    place = menuPlace(at, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: innerWidth, h: innerHeight });
+    fit(at);
     menu.querySelector<HTMLElement>("button")?.focus();
+  }
+
+  function fit(at: At) {
+    if (menu) place = menuPlace(at, { w: menu.offsetWidth, h: menu.offsetHeight }, { w: innerWidth, h: innerHeight });
+  }
+
+  async function choose() {
+    choosing = !choosing;
+    await tick();
+    fit(place); // the longer menu may not fit where the short one did
   }
 
   function onkeydown(event: KeyboardEvent) {
@@ -71,9 +93,34 @@
     }
   }
 
+  /** Only the person's own folders can be sorted; those in OneDrive too, though they can't go from here. */
+  let sortable = $derived(target?.is_folder && (target.refusal === null || target.refusal === "cloud"));
+
+  async function look() {
+    if (target && !(await (target.is_folder ? openFolder(target) : showInExplorer(target)))) say("Windows не відкрила Провідник.");
+  }
+
+  async function add() {
+    menu?.hidePopover();
+    if (!target) return;
+    const answer = await addPersonal([...target.folders, target.name]);
+    if ("why" in answer) return say(answer.why);
+    say(`Додано до особистого: ${THEMES[answer.theme].label}.`);
+    onsorted();
+  }
+
+  async function sort(into: Theme | null) {
+    menu?.hidePopover();
+    if (!target) return;
+    if (!(await setPersonal(target, into))) return say("Не вдалося запам'ятати. Спробуй ще раз.");
+    say(into ? `Тепер у темі «${THEMES[into].label}».` : "Більше не в особистому.");
+    onsorted();
+  }
+
   function ask() {
     menu?.hidePopover();
     failure = "";
+    reviewed = false;
     dialog?.showModal();
   }
 
@@ -81,7 +128,7 @@
     if (!target) return;
     const going = target;
     moving = true;
-    const answer = await recycleEntry(going);
+    const answer = await recycleEntry(going, reviewed);
     moving = false;
     if (typeof answer === "string") {
       failure = answer;
@@ -102,6 +149,19 @@
 <div bind:this={menu} popover="auto" role="menu" tabindex="-1" {onkeydown} style:left="{place.x}px" style:top="{place.y}px">
   <button type="button" role="menuitem" onclick={reveal}>Показати в Провіднику</button>
   <button type="button" role="menuitem" onclick={copy}>Скопіювати шлях</button>
+  {#if sortable && theme === null}
+    <button type="button" role="menuitem" onclick={add}>Додати до особистого</button>
+  {:else if sortable}
+    <button type="button" role="menuitem" aria-expanded={choosing} onclick={choose}>Змінити тему…</button>
+    {#if choosing}
+      <div class="themes">
+        {#each Object.entries(THEMES) as [key, { label }] (key)}
+          <button type="button" role="menuitemradio" aria-checked={key === theme} onclick={() => sort(key as Theme)}>{label}</button>
+        {/each}
+        <button type="button" role="menuitem" onclick={() => sort(null)}>Це не особисте</button>
+      </div>
+    {/if}
+  {/if}
   <button type="button" role="menuitem" disabled={!!target?.refusal} onclick={ask}>Перемістити в Кошик…</button>
   {#if target?.refusal}<p class="quiet">{REFUSALS[target.refusal]}</p>{/if}
 </div>
@@ -120,11 +180,18 @@
     <p class="quiet">
       {target.is_folder ? "Піде вся папка з усім, що в ній. " : ""}З Кошика її можна повернути, а місце звільниться, коли очистиш Кошик.
     </p>
+    {#if theme}
+      <div class="personal">
+        <p><strong>Це особисте: {THEMES[theme].label}.</strong> Переглянь, що там, перш ніж прибирати.</p>
+        <button type="button" class="btn" onclick={look}>{target.is_folder ? "Відкрити папку" : "Показати в Провіднику"}</button>
+        <label><input type="checkbox" bind:checked={reviewed} />Я переглянув, воно мені не потрібне</label>
+      </div>
+    {/if}
     <p role="status" class="failure">{failure}</p>
     <div class="actions">
       <button type="button" class="btn" disabled={moving} onclick={() => dialog?.close()}>{failure ? "Закрити" : "Скасувати"}</button>
       {#if !failure}
-        <button type="button" class="btn primary" disabled={moving} onclick={move}>
+        <button type="button" class="btn primary" disabled={moving || (theme !== null && !reviewed)} onclick={move}>
           {moving ? "Переношу…" : "Перемістити в Кошик"}
         </button>
       {/if}
@@ -147,6 +214,8 @@
     inset: auto;
     margin: 0;
     width: 264px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     box-sizing: border-box;
     padding: 6px;
     border: 1px solid var(--border);
@@ -182,6 +251,38 @@
 
   [popover] .quiet {
     padding: 0 12px 8px;
+  }
+
+  .themes {
+    margin: 2px 0 6px 12px;
+    border-left: 2px solid var(--border);
+  }
+
+  .themes [aria-checked="true"] {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .personal {
+    margin: 12px 0;
+    padding: 12px 14px;
+    border: 1px solid var(--warn);
+    border-radius: 10px;
+  }
+
+  .personal label {
+    margin-top: 8px;
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+  }
+
+  .personal input {
+    width: 20px;
+    height: 20px;
+    accent-color: var(--accent);
   }
 
   .path {

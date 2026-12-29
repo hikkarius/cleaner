@@ -42,10 +42,11 @@ export const REFUSALS: Record<Refusal, string> = {
 type Remaining = Pick<ScanSummary, "bytes" | "in_cloud" | "file_count" | "folder_count" | "categories">;
 
 /** Sends one thing to the Recycle Bin: what the disk holds after that, or why it stayed. */
-export async function recycleEntry(target: Target): Promise<Remaining | string> {
+export async function recycleEntry(target: Target, reviewed: boolean): Promise<Remaining | string> {
   try {
-    return await invoke<Remaining>("recycle_entry", { folders: target.folders, name: target.name });
+    return await invoke<Remaining>("recycle_entry", { folders: target.folders, name: target.name, reviewed });
   } catch (error) {
+    if (error === "personal") return "Це особисте. Відкрий, переглянь і спробуй знову.";
     if (error === "other_user") return "Програма працює від імені іншого облікового запису, тож прибирання вимкнене.";
     if (typeof error === "string" && error in WHY) return `Лишилось на місці. ${WHY[error as Why]}.`;
     return "Не вдалося. Проскануй диск ще раз і спробуй знову.";
@@ -56,6 +57,15 @@ export async function recycleEntry(target: Target): Promise<Remaining | string> 
 export async function showInExplorer(target: Target): Promise<boolean> {
   try {
     return await invoke<boolean>("show_in_explorer", { folders: target.folders, name: target.name });
+  } catch {
+    return false;
+  }
+}
+
+/** Opens a folder in Windows Explorer; false if it could not. */
+export async function openFolder(folder: { folders: string[]; name: string }): Promise<boolean> {
+  try {
+    return await invoke<boolean>("open_folder", { folders: folder.folders, name: folder.name });
   } catch {
     return false;
   }

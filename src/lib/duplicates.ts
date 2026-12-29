@@ -9,6 +9,8 @@ export type Twin = {
   opened: Opened | null;
   /** The one to keep, if the person asks the program to mark the rest. */
   keep: boolean;
+  /** In a personal folder: never marked by the program itself. */
+  personal: boolean;
 };
 
 /** Files with the same contents; `bytes` is the size of each. */
@@ -16,9 +18,9 @@ export type Twins = { bytes: number; files: Twin[] };
 
 export type Found = { spare_bytes: number; groups: Twins[]; hidden_groups: number };
 
-/** Every copy but the one worth keeping in each group. */
+/** Every copy but the one worth keeping in each group, and but the personal ones. */
 export function spareCopies(groups: Twins[]): Set<string> {
-  return new Set(groups.flatMap((g) => g.files.filter((f) => !f.keep).map((f) => f.path)));
+  return new Set(groups.flatMap((g) => g.files.filter((f) => !f.keep && !f.personal).map((f) => f.path)));
 }
 
 /** Whether `file` is the only one of its group not chosen: it must stay. */

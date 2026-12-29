@@ -327,13 +327,24 @@ fn recycle_at(
 /// start Explorer.
 #[cfg(windows)]
 pub fn reveal(path: &str) -> bool {
+    explorer(&format!("/select,\"{path}\""))
+}
+
+/// Opens the folder at `path` in Windows Explorer. `false` when Windows could not start Explorer.
+#[cfg(windows)]
+pub fn open_folder(path: &str) -> bool {
+    explorer(&format!("\"{path}\""))
+}
+
+#[cfg(windows)]
+fn explorer(arguments: &str) -> bool {
     use std::os::windows::process::CommandExt;
     // The whole path, so no other `explorer.exe` can be taken for it. A quote cannot be in a name.
     let Some(windows) = std::env::var_os("SystemRoot") else {
         return false;
     };
     std::process::Command::new(Path::new(&windows).join("explorer.exe"))
-        .raw_arg(format!("/select,\"{path}\""))
+        .raw_arg(arguments)
         .spawn()
         .is_ok()
 }
@@ -348,7 +359,7 @@ mod tests {
     use crate::classify::{below_drive, drive_of};
     use crate::in_use::InUse;
     use crate::opened::History;
-    use crate::scan::FileNode;
+    use crate::scan::tests::tree_of;
 
     const ME: Option<&str> = Some(r"C:\Users\a");
 
@@ -371,29 +382,7 @@ mod tests {
 
     /// The answer for the thing at `path` in a drive that holds `files` (full paths).
     fn ask_in(files: &[&str], in_use: &InUse, path: &str) -> Option<Refusal> {
-        let mut tree = empty("");
-        for file in files {
-            let mut names = below_drive(file);
-            let name = names.pop().expect("a name");
-            let mut folder = &mut tree;
-            for part in names {
-                let index = match folder.folders.iter().position(|f| f.name == part) {
-                    Some(index) => index,
-                    None => {
-                        folder.folders.push(empty(&part));
-                        folder.folders.len() - 1
-                    }
-                };
-                folder = &mut folder.folders[index];
-            }
-            folder.files.push(FileNode {
-                name,
-                bytes: 1,
-                in_cloud: 0,
-                modified: None,
-                accessed: None,
-            });
-        }
+        let tree = tree_of(files);
         let below = below_drive(path);
         let (name, folders) = below.split_last().expect("a name");
         let mut at = Place {
@@ -412,19 +401,6 @@ mod tests {
         }
         let folder = parent.folders.iter().find(|f| f.name == *name);
         refusal(&at, &below, classify(&below, folder.is_some()), folder)
-    }
-
-    fn empty(name: &str) -> FolderNode {
-        FolderNode {
-            name: name.to_owned(),
-            bytes: 0,
-            in_cloud: 0,
-            file_count: 0,
-            folder_count: 0,
-            unreadable: false,
-            files: vec![],
-            folders: vec![],
-        }
     }
 
     #[test]

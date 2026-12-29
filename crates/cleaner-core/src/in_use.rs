@@ -16,6 +16,8 @@ pub struct InUse {
     programs: Vec<String>,
     /// Documents, Desktop and the like, wherever they were moved.
     mains: Vec<String>,
+    /// The desktop, one of them.
+    desktop: Option<String>,
     /// Folders kept in OneDrive.
     clouds: Vec<String>,
 }
@@ -43,6 +45,7 @@ impl InUse {
                 found.add_folder(&folder);
             }
             found.mains = win::main_folders().iter().filter_map(|p| tidy(p)).collect();
+            found.desktop = win::desktop().and_then(|p| tidy(&p));
             found.clouds = ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]
                 .iter()
                 .filter_map(|name| tidy(&std::env::var(name).ok()?))
@@ -83,6 +86,12 @@ impl InUse {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_desktop(&mut self, folder: &str) {
+        self.add_main(folder);
+        self.desktop = tidy(folder);
+    }
+
+    #[cfg(test)]
     pub(crate) fn add_cloud(&mut self, folder: &str) {
         self.clouds.extend(tidy(folder));
     }
@@ -100,6 +109,22 @@ impl InUse {
     /// Whether the folder at `path` is one of the main folders, or one lies in it.
     pub fn holds_main(&self, path: &str) -> bool {
         holds_any(&self.mains, path)
+    }
+
+    /// Where the person's own files lie, as lowercase full paths: the main folders but Downloads, and
+    /// the top of OneDrive.
+    pub(crate) fn homes(&self) -> Vec<String> {
+        let own = |path: &&String| {
+            !path.split('\\').any(|name| name == "appdata") && !path.ends_with("\\downloads")
+        };
+        let mains = self.mains.iter().filter(own);
+        mains.chain(&self.clouds).cloned().collect()
+    }
+
+    /// Whether `path` is the desktop.
+    pub(crate) fn is_desktop(&self, path: &str) -> bool {
+        let known = self.desktop.as_deref();
+        known.is_some_and(|desktop| desktop == path.to_lowercase())
     }
 
     /// Whether `path` is in OneDrive, or OneDrive is in it.
@@ -361,6 +386,12 @@ mod win {
             .unwrap_or_default()
     }
 
+    /// Where the desktop is now.
+    pub(super) fn desktop() -> Option<String> {
+        Key::open(HKEY_CURRENT_USER, SHELL_FOLDERS, REG_SAM_FLAGS(0))
+            .and_then(|key| key.text("Desktop"))
+    }
+
     /// The programs that shortcuts in the Start menu, on the desktop and on the taskbar point to.
     fn shortcuts() -> Vec<String> {
         let from =
@@ -374,11 +405,7 @@ mod win {
         .into_iter()
         .flatten()
         .collect();
-        folders.extend(
-            Key::open(HKEY_CURRENT_USER, SHELL_FOLDERS, REG_SAM_FLAGS(0))
-                .and_then(|key| key.text("Desktop"))
-                .map(PathBuf::from),
-        );
+        folders.extend(desktop().map(PathBuf::from));
         let mut found = Vec::new();
         for folder in folders {
             read_shortcuts(&folder, 6, &mut found);

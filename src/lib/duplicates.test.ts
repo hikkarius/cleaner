@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chosenCopies, isLast, spareCopies, without, type Found, type Twin } from "./duplicates";
 
-const file = (path: string, keep = false): Twin => ({ path, folders: [], name: path, modified: null, opened: null, keep });
+const file = (path: string, keep = false): Twin => ({ path, folders: [], name: path, modified: null, opened: null, keep, personal: false });
 const film = { bytes: 10, files: [file("a", true), file("b"), file("c")] };
 const photo = { bytes: 3, files: [file("x"), file("y", true)] };
 const found: Found = { spare_bytes: 30, groups: [film, photo], hidden_groups: 4 };
@@ -9,6 +9,11 @@ const found: Found = { spare_bytes: 30, groups: [film, photo], hidden_groups: 4 
 describe("equal files", () => {
   it("marks every copy but the one to keep", () => {
     expect([...spareCopies(found.groups)]).toEqual(["b", "c", "x"]);
+  });
+
+  it("never marks a personal file by itself", () => {
+    const own = { ...film, files: [film.files[0], { ...film.files[1], personal: true }, film.files[2]] };
+    expect([...spareCopies([own])]).toEqual(["c"]);
   });
 
   it("does not let the last one be chosen", () => {
