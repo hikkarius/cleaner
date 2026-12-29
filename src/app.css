@@ -113,6 +113,33 @@ body {
   cursor: default;
 }
 
+/* A few choices, one of them on. */
+.switch {
+  align-self: flex-start;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--track);
+}
+
+.switch button {
+  min-height: 38px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
 .quiet {
   margin: 0;
   color: var(--muted);

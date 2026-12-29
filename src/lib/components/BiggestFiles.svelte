@@ -34,19 +34,23 @@
     onmenu({ folders, name, is_folder: false, bytes, refusal, what: file.class.what }, at);
   }
 
+  let named = $state("");
+
   let shown: Category | null | undefined;
   $effect(() => {
     const wanted = category;
+    const words = named;
     void removed;
     // The same group read again keeps the old list till the new one comes, so nothing blinks.
     if (shown !== wanted) files = null;
     shown = wanted;
-    loadBiggestFiles(wanted).then((result) => {
-      if (wanted === category) files = result; // else the person has already chosen another group
+    loadBiggestFiles(wanted, words).then((result) => {
+      if (wanted === category && words === named) files = result; // else the person has already chosen another group
     });
   });
 </script>
 
+<input type="search" bind:value={named} placeholder="Пошук за назвою файлу" aria-label="Пошук за назвою файлу" />
 <div class="filter" role="group" aria-label="Що показати">
   <button type="button" aria-pressed={category === null} onclick={() => (category = null)}>Усе</button>
   {#each categories as item (item)}
@@ -57,7 +61,7 @@
 {#if files === null}
   <p class="quiet">Шукаю найбільші файли…</p>
 {:else if files.length === 0}
-  <p class="quiet">Файлів не знайдено.</p>
+  <p class="quiet">{named.trim() ? "Файлів із такою назвою немає." : "Файлів не знайдено."}</p>
 {:else}
   <ol class="rows card">
     {#each files as file, i (i)}
@@ -85,6 +89,23 @@
 {/if}
 
 <style>
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 480px;
+    min-height: 44px;
+    padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--control);
+    color: var(--text);
+    font: inherit;
+  }
+
+  input::placeholder {
+    color: var(--muted);
+  }
+
   .filter {
     display: flex;
     flex-wrap: wrap;

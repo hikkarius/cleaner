@@ -42,6 +42,8 @@ pub struct History {
     programs: HashMap<String, u64>,
     /// Whether NTFS last access times are kept up to date here.
     access_times: bool,
+    /// When the person began to use this Windows: it knows of nothing opened before.
+    began: Option<u64>,
 }
 
 impl History {
@@ -59,11 +61,28 @@ impl History {
                 history.read_prefetch(&Path::new(&windows).join("Prefetch"));
             }
             history.access_times = win::access_times_kept();
+            history.began = profile_made();
             history
         }
         #[cfg(not(windows))]
         {
             History::default()
+        }
+    }
+
+    /// Since when the last access times tell of openings: from the first sign-in to this Windows. `None` when
+    /// they are not kept here.
+    pub(crate) fn known_since(&self) -> Option<u64> {
+        self.began.filter(|_| self.access_times)
+    }
+
+    /// A Windows used since `began` that keeps last access times.
+    #[cfg(test)]
+    pub(crate) fn with_access(began: u64) -> History {
+        History {
+            access_times: true,
+            began: Some(began),
+            ..History::default()
         }
     }
 
@@ -163,6 +182,17 @@ impl History {
                 source: Source::Recent,
             })
     }
+}
+
+/// When the person's profile was made. Unlike the date of installation, a big update keeps it.
+#[cfg(windows)]
+fn profile_made() -> Option<u64> {
+    let made = std::fs::metadata(std::env::var_os("USERPROFILE")?)
+        .ok()?
+        .created()
+        .ok()?;
+    let since = made.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs())
 }
 
 #[cfg(any(windows, test))]
@@ -434,6 +464,7 @@ mod tests {
             ]),
             programs: HashMap::from([("code.exe".to_owned(), 500)]),
             access_times: false,
+            ..History::default()
         }
     }
 

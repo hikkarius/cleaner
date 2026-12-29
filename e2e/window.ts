@@ -44,6 +44,20 @@ const personal = (folders: string[], name: string, gb: number, refusal: string |
   refusal,
 });
 
+const old = (folders: string[], name: string, gb: number, is_folder: boolean, refusal: string | null = null) => ({
+  folders,
+  name,
+  is_folder,
+  bytes: gb * GB,
+  in_cloud: 0,
+  file_count: is_folder ? 1068 : 1,
+  modified: NOW - 700 * DAY,
+  opened: { at: NOW - 199 * DAY, source: "access" },
+  what: "Відео.",
+  personal: null,
+  refusal,
+});
+
 export const FILM = String.raw`C:\Users\a\Videos\Стрім.mp4`;
 export const SPARE = String.raw`C:\Users\a\Downloads\Стрім (1).mp4`;
 
@@ -152,6 +166,15 @@ const ANSWERS: Record<string, unknown> = {
       folders: [{ ...personal(["Users", "a"], "Documents", 1, "main_folder"), loose: true }],
     },
   ],
+  old_things: {
+    known_since: NOW - 200 * DAY,
+    hidden_count: 3,
+    things: [
+      old(["Users", "a", "OneDrive", "Рабочий стол"], "Стара система", 6, true, "cloud"),
+      { ...old(["Users", "a", "Videos"], "Весілля 2023.mp4", 4, false), personal: "media" },
+      old(["Films"], "film.mkv", 2, false),
+    ],
+  },
   personal_theme: null,
   choose_folder: ["Users", "a", "Downloads", "Уроки"],
   add_personal: "tutoring",

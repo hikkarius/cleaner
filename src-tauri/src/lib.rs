@@ -23,6 +23,7 @@ use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
     largest_files, list_entries,
 };
+use cleaner_core::stale;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -341,17 +342,41 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 }
 
 /// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
-/// `only` keeps to one group of the overview. Errors: `no_scan`, `failed`.
+/// `only` keeps to one group of the overview, `named` to names with these words. Errors: `no_scan`, `failed`.
 #[tauri::command]
 async fn biggest_files(
     scans: State<'_, Scans>,
     only: Option<Category>,
+    named: String,
 ) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
-        Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only))
+        Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
+}
+
+/// What was neither opened nor changed for `days` days. Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn old_things(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    days: u32,
+) -> Result<stale::Found, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let personal = last.personal(&app).ok_or("failed")?;
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        let before = now_seconds().saturating_sub(u64::from(days) * 24 * 60 * 60);
+        Ok(stale::find(
+            &tree,
+            &last.place(&last.base),
+            &personal,
+            before,
+        ))
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -1016,6 +1041,7 @@ pub fn run() {
             recycle_entry,
             show_in_explorer,
             open_folder,
+            old_things,
             personal_folders,
             personal_theme,
             set_personal,
