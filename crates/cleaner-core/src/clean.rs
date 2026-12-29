@@ -813,6 +813,7 @@ mod tests {
         FileNode {
             name: name.to_owned(),
             bytes,
+            in_cloud: 0,
             modified: Some(NOW - age_days * DAY),
             accessed: None,
         }
@@ -824,6 +825,7 @@ mod tests {
         FolderNode {
             name: name.to_owned(),
             bytes,
+            in_cloud: 0,
             file_count: 0,
             folder_count: 0,
             unreadable: false,

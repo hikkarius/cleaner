@@ -55,6 +55,27 @@ fn reads_the_drive_table_and_counts_hard_links_once() {
     std::os::windows::fs::symlink_dir(dir.path().join("sub"), dir.path().join("symlink"))
         .expect("directory symlink");
 
+    // A file that is not on this disk, as OneDrive leaves it: marked offline, with nothing written.
+    let cloud = dir.path().join("cloud");
+    fs::create_dir(&cloud).expect("cloud folder");
+    let film = cloud.join("film.mp4");
+    fs::File::create(&film).expect("film");
+    for (program, args) in [
+        ("fsutil", &["sparse", "setflag"][..]),
+        ("attrib", &["+O"][..]),
+    ] {
+        let run = Command::new(program).args(args).arg(&film).output();
+        let run = run.expect("runs");
+        assert!(run.status.success(), "{program} failed: {run:?}");
+        if program == "fsutil" {
+            fs::OpenOptions::new()
+                .write(true)
+                .open(&film)
+                .and_then(|file| file.set_len(50 << 20))
+                .expect("makes it long");
+        }
+    }
+
     // `\\?\C:\Users\...\Temp\.tmpXYZ`, with the real long names the table holds.
     let full = fs::canonicalize(dir.path()).expect("canonical path");
     let full = full.to_str().expect("path is text");
@@ -77,16 +98,19 @@ fn reads_the_drive_table_and_counts_hard_links_once() {
     assert!(tree.file_count > 10_000, "a system drive holds many files");
 
     let folder = find_folder(&tree, &folders).expect("the test folder is in the table");
-    // a.bin and its hard link are one file of 1000 bytes; b.bin adds 5000. The junction and the
-    // symbolic link are not there, so `sub` is the only folder.
+    // a.bin and its hard link are one file of 1000 bytes; b.bin adds 5000; the film takes nothing
+    // here. The junction and the symbolic link are not there, so `sub` and `cloud` are the only folders.
     assert_eq!(
         (folder.bytes, folder.file_count, folder.folder_count),
-        (6000, 2, 1)
+        (6000, 3, 2)
     );
-    let names: Vec<&str> = folder.folders.iter().map(|f| f.name.as_str()).collect();
-    assert_eq!(names, ["sub"]);
+    assert_eq!(folder.in_cloud, 50 << 20);
+    let mut names: Vec<&str> = folder.folders.iter().map(|f| f.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["cloud", "sub"]);
 
     // The folder walk sees the hard link as a second file: the difference the fast scan removes.
     let walked = scan(dir.path(), &ScanProgress::default()).expect("walks");
-    assert_eq!((walked.bytes, walked.file_count), (7000, 3));
+    assert_eq!((walked.bytes, walked.file_count), (7000, 4));
+    assert_eq!(walked.in_cloud, 50 << 20);
 }

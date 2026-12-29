@@ -2,6 +2,9 @@
 //!
 //! The scan only reads. It never follows symbolic links or junctions, so nothing is counted twice and
 //! nothing outside the scanned folder is reached. Folders it may not read are counted, not fatal.
+//!
+//! OneDrive can keep a file only in the cloud and show it here with its full size. Such a file counts
+//! as what it takes on this disk; the rest is added up apart, as `in_cloud`.
 
 use crate::categories::{Category, CategoryTotal};
 use crate::classify::{Class, classify};
@@ -76,7 +79,10 @@ impl ScanProgress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileNode {
     pub name: String,
+    /// What it takes on this disk.
     pub bytes: u64,
+    /// What of it is only in the cloud (OneDrive); 0 for an ordinary file.
+    pub in_cloud: u64,
     /// Last change, in seconds since 1970 (UTC); `None` when Windows does not say.
     pub modified: Option<u64>,
     /// NTFS last access, the same way; trusted only where Windows keeps it (see `opened`).
@@ -89,6 +95,8 @@ pub struct FolderNode {
     pub name: String,
     /// All files under this folder, at any depth.
     pub bytes: u64,
+    /// What of them is only in the cloud, on top of `bytes`.
+    pub in_cloud: u64,
     pub file_count: u64,
     pub folder_count: u64,
     /// True when this folder itself could not be read; its contents are then missing.
@@ -127,6 +135,7 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
     let mut folder = FolderNode {
         name,
         bytes: 0,
+        in_cloud: 0,
         file_count: 0,
         folder_count: 0,
         unreadable: false,
@@ -160,11 +169,12 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
         if kind.is_dir() {
             subfolders.push((entry.path(), entry_name));
         } else if let Ok(meta) = entry.metadata() {
-            let bytes = meta.len();
+            let (bytes, in_cloud) = split_cloud(meta.len(), cloud::on_disk(&entry, &meta));
             progress.add_file(bytes);
             folder.files.push(FileNode {
                 name: entry_name,
                 bytes,
+                in_cloud,
                 modified: meta.modified().ok().and_then(seconds_since_epoch),
                 accessed: meta.accessed().ok().and_then(seconds_since_epoch),
             });
@@ -180,12 +190,71 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
 
     folder.file_count = folder.files.len() as u64;
     folder.bytes = folder.files.iter().map(|f| f.bytes).sum();
+    folder.in_cloud = folder.files.iter().map(|f| f.in_cloud).sum();
     for sub in &folder.folders {
         folder.bytes += sub.bytes;
+        folder.in_cloud += sub.in_cloud;
         folder.file_count += sub.file_count;
         folder.folder_count += 1 + sub.folder_count;
     }
     folder
+}
+
+/// A file's size parted into what is on this disk and what is only in the cloud. `on_disk` is known
+/// only for files kept in the cloud; any other is here whole.
+pub(crate) fn split_cloud(size: u64, on_disk: Option<u64>) -> (u64, u64) {
+    let here = on_disk.map_or(size, |bytes| bytes.min(size));
+    (here, size - here)
+}
+
+/// Asking Windows how much of a cloud file is on this disk, without downloading it.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod cloud {
+    use std::fs::{DirEntry, Metadata};
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Foundation::{ERROR_SUCCESS, GetLastError, SetLastError};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, GetCompressedFileSizeW,
+        INVALID_FILE_SIZE,
+    };
+    use windows_core::HSTRING;
+
+    /// `None` for an ordinary file. Asked only for files Windows marks as not fully here: one more
+    /// question for each of a million files would slow the scan down.
+    pub(super) fn on_disk(entry: &DirEntry, meta: &Metadata) -> Option<u64> {
+        let marks = FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0 | FILE_ATTRIBUTE_OFFLINE.0;
+        if meta.file_attributes() & marks == 0 {
+            return None;
+        }
+        // The long form, as OneDrive paths easily pass 260 characters. Paths of a scan are whole.
+        let path = entry.path();
+        let text = path.to_string_lossy();
+        let long = if text.starts_with(r"\\") {
+            path.as_os_str().to_owned()
+        } else {
+            format!(r"\\?\{text}").into()
+        };
+        let mut high = 0u32;
+        // SAFETY: the string and the number outlive the call; the error is this thread's own.
+        let (low, error) = unsafe {
+            SetLastError(ERROR_SUCCESS);
+            let low = GetCompressedFileSizeW(&HSTRING::from(long.as_os_str()), Some(&mut high));
+            (low, GetLastError())
+        };
+        // Windows says it is not fully here and cannot say more: take it as not here at all.
+        if low == INVALID_FILE_SIZE && error != ERROR_SUCCESS {
+            return Some(0);
+        }
+        Some(u64::from(high) << 32 | u64::from(low))
+    }
+}
+
+#[cfg(not(windows))]
+mod cloud {
+    pub(super) fn on_disk(_: &std::fs::DirEntry, _: &std::fs::Metadata) -> Option<u64> {
+        None
+    }
 }
 
 /// What the window shows when a scan is done; the folders themselves come through `list_entries`.
@@ -193,6 +262,8 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
 pub struct ScanSummary {
     pub root: String,
     pub bytes: u64,
+    /// Files kept only in the cloud: they take no space here.
+    pub in_cloud: u64,
     pub file_count: u64,
     pub folder_count: u64,
     /// Folders and files that could not be read (usually system folders without administrator rights).
@@ -228,6 +299,7 @@ impl ScanSummary {
             method,
             root,
             bytes: tree.bytes,
+            in_cloud: tree.in_cloud,
             file_count: tree.file_count,
             folder_count: tree.folder_count,
             skipped: progress.snapshot().skipped,
@@ -248,6 +320,8 @@ pub fn find_folder<'a>(tree: &'a FolderNode, path: &[String]) -> Option<&'a Fold
 pub struct Entry {
     pub name: String,
     pub bytes: u64,
+    /// What is only in the cloud, on top of `bytes`.
+    pub in_cloud: u64,
     pub is_folder: bool,
     /// Files inside, at any depth; 1 for a file.
     pub file_count: u64,
@@ -338,6 +412,7 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
                 Item::Folder(f) => Entry {
                     name: f.name.clone(),
                     bytes: f.bytes,
+                    in_cloud: f.in_cloud,
                     is_folder: true,
                     file_count: f.file_count,
                     modified: None,
@@ -348,6 +423,7 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
                 Item::File(f) => Entry {
                     name: f.name.clone(),
                     bytes: f.bytes,
+                    in_cloud: f.in_cloud,
                     is_folder: false,
                     file_count: 1,
                     modified: f.modified,
@@ -525,6 +601,15 @@ mod tests {
         assert_eq!((docs.bytes, docs.file_count, docs.folder_count), (12, 2, 1));
         assert_eq!(child(docs, "deep").bytes, 7);
         assert_eq!(child(&tree, "empty").bytes, 0);
+    }
+
+    #[test]
+    fn parts_a_cloud_file_into_here_and_there() {
+        assert_eq!(split_cloud(100, None), (100, 0));
+        assert_eq!(split_cloud(100, Some(0)), (0, 100));
+        assert_eq!(split_cloud(100, Some(40)), (40, 60));
+        // The disk gives space in whole clusters, so a small file can take more than its size.
+        assert_eq!(split_cloud(100, Some(4096)), (100, 0));
     }
 
     #[test]

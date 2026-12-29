@@ -15,8 +15,8 @@ export function unseenBytes(drive: Drive, categories: CategoryTotal[]): number {
 }
 
 /**
- * The parts of the drive's bar in percent. Files kept only in the cloud can add up to more than is
- * taken; then the parts share the taken space instead of running over the free space.
+ * The parts of the drive's bar in percent. Files with several names (hard links) can add up to more
+ * than is taken; then the parts share the taken space instead of running over the free space.
  */
 export function barShares(
   drive: Drive,

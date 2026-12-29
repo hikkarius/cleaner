@@ -5,7 +5,7 @@ const listen = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
-const { startScan, cancelScan, onScanProgress, failureMessage, formatDuration, loadEntries, loadBiggestFiles, joinPath, formatDate } =
+const { startScan, cancelScan, onScanProgress, failureMessage, formatDuration, loadEntries, loadBiggestFiles, joinPath, formatDate, cloudNote } =
   await import("./scan");
 
 afterEach(() => {
@@ -16,6 +16,7 @@ afterEach(() => {
 const summary = {
   root: "C:\\",
   bytes: 22,
+  in_cloud: 0,
   file_count: 3,
   folder_count: 3,
   skipped: 0,
@@ -23,6 +24,16 @@ const summary = {
   method: "walk" as const,
   categories: [{ category: "video" as const, bytes: 10, files: 1 }],
 };
+
+describe("cloudNote", () => {
+  const GB = 1024 ** 3;
+
+  it("says what is only in the cloud", () => {
+    expect(cloudNote({ bytes: 5, in_cloud: 0 })).toBe("");
+    expect(cloudNote({ bytes: 0, in_cloud: 2 * GB })).toBe("лише в хмарі: 2 ГБ");
+    expect(cloudNote({ bytes: 5, in_cloud: 2 * GB })).toBe("ще 2 ГБ лише в хмарі");
+  });
+});
 
 describe("startScan", () => {
   it("passes the root and returns the summary", async () => {
