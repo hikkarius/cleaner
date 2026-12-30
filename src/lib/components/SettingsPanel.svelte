@@ -72,7 +72,9 @@
     display: flex;
     align-items: center;
     gap: 24px;
+    box-sizing: border-box;
     min-height: 84px;
+    padding: 12px 0;
   }
 
   li + li {

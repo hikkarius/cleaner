@@ -483,7 +483,7 @@
     display: flex;
     align-items: center;
     gap: 56px;
-    padding: 20px;
+    padding: 4px 20px;
   }
 
   .beside {
