@@ -5,9 +5,13 @@ export type Opened = { at: number; source: "recent" | "prefetch" | "access" };
 
 const DAY = 24 * 60 * 60;
 
+/** When the day of `at` began here; both in seconds since 1970. */
+const midnight = (at: number) => new Date(at * 1000).setHours(0, 0, 0, 0) / 1000;
+
 /** "сьогодні", "учора", "5 дн. тому", "3 міс. тому", "2 р. тому" (short forms need no plural endings). */
 export function formatAgo(at: number, now: number): string {
-  const days = Math.floor(Math.max(0, now - at) / DAY);
+  // Days of the calendar: 23:30 yesterday is not today. Rounded, as a day may last 23 or 25 hours.
+  const days = Math.round((midnight(now) - midnight(at)) / DAY);
   if (days < 1) return "сьогодні";
   if (days < 2) return "учора";
   if (days < 30) return `${days} дн. тому`;

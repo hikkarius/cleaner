@@ -12,6 +12,7 @@ export type Program = {
   steam: number | null;
   /** When it was last started, seconds since 1970; null when nothing tells. */
   started: number | null;
+  /** It starts by itself with Windows; `started` is then only a start by hand. */
   with_windows: boolean;
 };
 
@@ -43,7 +44,6 @@ export async function openRemover(steam: number | null): Promise<boolean> {
 export function startedLine(program: Program, now: number): string {
   const { started, steam, with_windows } = program;
   if (steam !== null) return started === null ? "Steam не записав, коли ти грав" : `Востаннє грав ${formatAgo(started, now)}, за даними Steam`;
-  // Its own start is no sign of use.
-  if (with_windows) return "Запускається разом із Windows";
-  return started === null ? "Коли запускав, Windows не знає" : `Востаннє запускав приблизно ${formatAgo(started, now)}`;
+  if (started !== null) return `Востаннє запускав приблизно ${formatAgo(started, now)}`;
+  return with_windows ? "Запускається разом із Windows" : "Коли запускав, Windows не знає";
 }

@@ -26,6 +26,8 @@ describe("startedLine", () => {
   });
 
   it("does not take a start with Windows for use", () => {
-    expect(startedLine(program({ with_windows: true }), NOW)).toBe("Запускається разом із Windows");
+    expect(startedLine(program({ with_windows: true, started: null }), NOW)).toBe("Запускається разом із Windows");
+    // The core gives a date here only for a start by hand.
+    expect(startedLine(program({ with_windows: true }), NOW)).toBe("Востаннє запускав приблизно 5 дн. тому");
   });
 });

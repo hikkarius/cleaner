@@ -216,7 +216,7 @@ export const ANSWERS: Record<string, unknown> = {
       program("The Witcher", 15.7, { is_game: true, steam: 20900, started: NOW - 800 * DAY }),
       program("Гра без Steam", 3.3, { is_game: true, started: null }),
       program("Відеоредактор", 4.2, { started: NOW - 95 * DAY }),
-      program("Месенджер", 0.6, { with_windows: true }),
+      program("Месенджер", 0.6, { with_windows: true, started: null }),
       program("Калькулятор", 0.01),
     ],
   },
