@@ -92,7 +92,6 @@
 {:else if groups === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else}
-  <p class="lead">Твої файли. Програма ніколи не пропонує їх прибрати: спершу відкрий папку й переглянь.</p>
   {#if groups.length === 0}
     <p class="quiet">Особистих папок на цьому диску не знайдено. Можеш додати свою.</p>
   {:else}
@@ -142,11 +141,6 @@
 {/if}
 
 <style>
-  .lead {
-    margin: 0;
-    color: var(--muted);
-  }
-
   ul {
     list-style: none;
     margin: 0;

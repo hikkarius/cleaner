@@ -15,11 +15,8 @@
     onopen: (folders: string[]) => void;
   } = $props();
 
-  /** How many of the biggest changes show before the person asks for all. */
-  const FEW = 3;
-
-  let changes = $state<Changes | null>(null);
-  let all = $state(false);
+  /** Undefined while they are read. */
+  let changes = $state<Changes | null | undefined>(undefined);
 
   $effect(() => {
     void removed;
@@ -29,21 +26,18 @@
   let news = $derived(changes ? newsLine(changes) : null);
 </script>
 
-{#if changes && news && changes.folders.length > 0}
-  <section class="card" aria-labelledby="changes-title">
-    <header>
-      <h2 id="changes-title">
-        {news.before}
-        {#if news.amount}<span class={{ more: changes.by > 0, less: changes.by < 0 }}>{news.amount}</span> {news.after}{/if}
-      </h2>
-      {#if changes.folders.length > FEW}
-        <button type="button" class="btn" aria-expanded={all} onclick={() => (all = !all)}>
-          {all ? "Згорнути" : `Усі зміни (${changes.folders.length})`}
-        </button>
-      {/if}
-    </header>
+{#if changes === undefined}
+  <p class="quiet">Порівнюю…</p>
+{:else if !changes || !news || changes.folders.length === 0}
+  <p>Поки що нема чого показати: порівняння з'являється, коли є сканування за інший день.</p>
+{:else}
+  <section aria-labelledby="changes-title">
+    <h2 id="changes-title">
+      {news.before}
+      {#if news.amount}<span class={{ more: changes.by > 0, less: changes.by < 0 }}>{news.amount}</span> {news.after}{/if}
+    </h2>
     <ul>
-      {#each all ? changes.folders : changes.folders.slice(0, FEW) as change (change.folders.join("\\"))}
+      {#each changes.folders as change (change.folders.join("\\"))}
         <li>
           <button type="button" disabled={change.gone} title={change.gone ? undefined : "Відкрити на карті диска"} onclick={() => onopen(change.folders)}>
             <span class="icon"><Icon name="folder" /></span>
@@ -64,17 +58,12 @@
 {/if}
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    min-height: 44px;
-    padding: 8px 20px 0;
+  p {
+    margin: 0;
   }
 
   h2 {
-    margin: 0;
+    margin: 4px 12px 8px;
     font-size: 16px;
     font-weight: 600;
   }
@@ -82,7 +71,7 @@
   ul {
     list-style: none;
     margin: 0;
-    padding: 2px 8px 6px;
+    padding: 0;
   }
 
   li + li {

@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { NAMES, SECTIONS, SETTINGS, sectionOf, type View } from "./views";
+import { isOfDrive, SCREENS } from "./views";
 
-describe("the menu", () => {
-  it("leads to every screen once", () => {
-    const led = [...SECTIONS, SETTINGS].flatMap(({ views }) => views);
-    expect(led.toSorted()).toEqual(Object.keys(NAMES).toSorted());
+describe("the screens", () => {
+  it("each say what they are for in one short line", () => {
+    for (const [view, { about }] of Object.entries(SCREENS)) {
+      if (view === "settings") continue; // its rows explain themselves
+      expect(about, view).toMatch(/\.$/);
+      expect(about.length, view).toBeLessThanOrEqual(100);
+    }
   });
 
-  it("knows the line a screen is under", () => {
-    expect(sectionOf("programs").title).toBe("Що займає місце");
-    expect(sectionOf("twins").title).toBe("Прибирання");
-    expect(sectionOf("settings" satisfies View)).toBe(SETTINGS);
+  it("show the drive, except the history and the settings", () => {
+    expect(isOfDrive("clean")).toBe(true);
+    expect(isOfDrive("history")).toBe(false);
+    expect(isOfDrive("settings")).toBe(false);
   });
 });

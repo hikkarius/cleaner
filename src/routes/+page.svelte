@@ -9,7 +9,6 @@
   import { formatBytes } from "#lib/format.ts";
   import { formatWhen } from "#lib/history.ts";
   import { openKeptScan, savedScan, saveScan, type LastScan } from "#lib/last-scan.ts";
-  import { keepFull, savedFull } from "#lib/look.ts";
   import { Leftovers } from "#lib/leftovers.svelte.ts";
   import { findUpdate, installUpdate, rememberTry, triedBefore } from "#lib/update.ts";
   import { Marks, pathOf } from "#lib/marks.svelte.ts";
@@ -17,49 +16,44 @@
   import {
     cancelScan,
     failureMessage,
-    formatDuration,
     joinPath,
     onScanProgress,
     startScan,
     type ScanProgress,
     type ScanSummary,
   } from "#lib/scan.ts";
-  import { isOfDrive, NAMES, sectionOf, type View } from "#lib/views.ts";
+  import { isOfDrive, SCREENS, type View } from "#lib/views.ts";
   import BiggestFiles from "#lib/components/BiggestFiles.svelte";
+  import ChangesPanel from "#lib/components/ChangesPanel.svelte";
   import CleanCard from "#lib/components/CleanCard.svelte";
   import CleanupPanel from "#lib/components/CleanupPanel.svelte";
   import CrowdedFolders from "#lib/components/CrowdedFolders.svelte";
   import DiskMap from "#lib/components/DiskMap.svelte";
-  import DriveBar from "#lib/components/DriveBar.svelte";
   import DriveRing from "#lib/components/DriveRing.svelte";
   import DuplicatesPanel from "#lib/components/DuplicatesPanel.svelte";
   import FolderView from "#lib/components/FolderView.svelte";
   import HistoryPanel from "#lib/components/HistoryPanel.svelte";
+  import HomeTiles from "#lib/components/HomeTiles.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import ItemMenu from "#lib/components/ItemMenu.svelte";
-  import Overview from "#lib/components/Overview.svelte";
+  import KindsList from "#lib/components/KindsList.svelte";
   import LeftoversCard from "#lib/components/LeftoversCard.svelte";
   import OldPanel from "#lib/components/OldPanel.svelte";
   import PersonalPanel from "#lib/components/PersonalPanel.svelte";
   import ProgramsPanel from "#lib/components/ProgramsPanel.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
-  import SimpleHome from "#lib/components/SimpleHome.svelte";
   import SettingsPanel from "#lib/components/SettingsPanel.svelte";
-  import Sidebar from "#lib/components/Sidebar.svelte";
-  import Tabs from "#lib/components/Tabs.svelte";
 
   let info = $state<AppInfo | null>(null);
   let drives = $state<Drive[]>([]);
   let loading = $state(true);
   let fast = $state<boolean | null>(null);
 
-  /** A newer version that did not install by itself; the menu offers it. */
+  /** A newer version that did not install by itself; the first screen offers it. */
   let newer = $state<string | null>(null);
   /** The version being installed now; the program closes and opens again. */
   let updating = $state<string | null>(null);
 
-  /** The full version has a menu with every screen; the simple one a single screen that leads to the rest. */
-  let full = $state(savedFull());
   let view = $state<View>("home");
   let root = $state("");
   /** A recent scan is being taken from its file, or Windows is asked for the rights of the fast mode. */
@@ -82,7 +76,8 @@
 
   /** The folder open on the map and in the list. */
   let path = $state<string[]>([]);
-  let asList = $state(false);
+  /** How the map shows the drive: folders as tiles or lines, or the kinds of files. */
+  let mapAs = $state<"tiles" | "list" | "kinds">("tiles");
   let category = $state<Category | null>(null);
   let menu = $state<ItemMenu | null>(null);
   /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
@@ -106,8 +101,8 @@
   let busy = $derived(cleaning || updating !== null || waiting !== "" || leftovers.cleaning);
   let drive = $derived(drives.find((d) => d.root === root));
   let title = $derived.by(() => {
-    const name = full ? sectionOf(view).title : NAMES[view];
-    if (view === "home") return drive ? `Диск ${driveLetter(drive)}` : name;
+    if (view === "home") return drive ? `Диск ${driveLetter(drive)}` : "";
+    const { name } = SCREENS[view];
     // With one drive there is nothing to tell apart.
     return drive && isOfDrive(view) && drives.length > 1 ? `${name}, диск ${driveLetter(drive)}` : name;
   });
@@ -213,9 +208,10 @@
     view = wanted;
   }
 
-  function choose(wanted: boolean) {
-    full = wanted;
-    keepFull(wanted);
+  /** What the colours of the drive's ring stand for. */
+  function openKinds() {
+    mapAs = "kinds";
+    view = "map";
   }
 
   function openCategory(chosen: Category) {
@@ -225,7 +221,7 @@
 
   function openOnMap(folders: string[]) {
     path = folders;
-    asList = true;
+    mapAs = "list";
     view = "map";
   }
 
@@ -260,7 +256,7 @@
     const wanted = await askedToScan();
     const elevated = await loadFastMode();
     if (wanted !== null) asked = true;
-    if (wanted !== null && elevated) keepFast(true); // before the menu reads it
+    if (wanted !== null && elevated) keepFast(true); // before the settings read it
     fast = elevated;
     [info, drives] = await Promise.all([loadAppInfo(), loadDrives()]);
     loading = false;
@@ -282,192 +278,167 @@
   {/if}
 {/snippet}
 
-<div class={["app", { simple: !full }]}>
-  {#if full}<Sidebar {view} {busy} {newer} onview={show} onupdate={update} />{/if}
-  <main>
-    {#if updating}
-      <h1>Оновлюю до {updating}</h1>
-      <p role="status">Програма закриється й сама відкриється новою. Це до хвилини.</p>
-    {:else if loading}
-      <p class="quiet">Дивлюся, які диски є…</p>
-    {:else if !drive}
-      <h1>Чистильник</h1>
-      <p class="quiet">Дисків не видно. Їх показує лише вікно програми у Windows.</p>
-    {:else}
-      <header>
-        {#if !full && view !== "home"}
-          <button type="button" class="ghost" disabled={busy} onclick={() => show("home")}><Icon name="back" />Назад</button>
-        {/if}
-        <h1 title={driveName(drive)}>{title}</h1>
-        {#if isOfDrive(view)}
-          {#each others as other (other.root)}
-            <button type="button" class="btn" disabled={cleaning || stopping || waiting !== ""} title={driveName(other)} onclick={() => open(other.root)}>
-              {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
-            </button>
-          {/each}
-          {#if full || view !== "home"}{@render scanned()}{/if}
-        {/if}
-        {#if !full && view === "home"}
-          {#if newer}<button type="button" class="btn" disabled={busy} onclick={() => newer && update(newer)}>Оновити до {newer}</button>{/if}
-          <button type="button" class="ghost" disabled={busy} onclick={() => show("history")}><Icon name="history" />Історія</button>
-          <button type="button" class="ghost" disabled={busy} onclick={() => show("settings")}><Icon name="gear" />Налаштування</button>
-        {/if}
-      </header>
-      {#if full && sectionOf(view).views.length > 1}
-        <Tabs views={sectionOf(view).views} {view} {busy} onview={show} />
+<main>
+  {#if updating}
+    <h1>Оновлюю до {updating}</h1>
+    <p role="status">Програма закриється й сама відкриється новою. Це до хвилини.</p>
+  {:else if loading}
+    <p class="quiet">Дивлюся, які диски є…</p>
+  {:else if !drive}
+    <h1>Чистильник</h1>
+    <p class="quiet">Дисків не видно. Їх показує лише вікно програми у Windows.</p>
+  {:else}
+    {#if view !== "home"}
+      <div class="line">
+        <button type="button" class="ghost back" disabled={busy} onclick={() => show("home")}><Icon name="back" />На головну</button>
+        {#if isOfDrive(view)}{@render scanned()}{/if}
+      </div>
+    {/if}
+    <header>
+      <h1 title={driveName(drive)}>{title}</h1>
+      {#if isOfDrive(view)}
+        {#each others as other (other.root)}
+          <button type="button" class="btn" disabled={cleaning || stopping || waiting !== ""} title={driveName(other)} onclick={() => open(other.root)}>
+            {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
+          </button>
+        {/each}
       {/if}
-
-      {#if view === "home" && full}
-        <DriveBar {drive} categories={shown?.categories ?? null} />
+      {#if view === "home"}
+        {#if newer}<button type="button" class="btn" disabled={busy} onclick={() => newer && update(newer)}>Оновити до {newer}</button>{/if}
+        <button type="button" class="ghost" disabled={busy} onclick={() => show("history")}><Icon name="history" />{SCREENS.history.name}</button>
+        <button type="button" class="ghost" disabled={busy} onclick={() => show("settings")}><Icon name="gear" />{SCREENS.settings.name}</button>
       {/if}
+    </header>
+    {#if view !== "home" && SCREENS[view].about}<p class="about">{SCREENS[view].about}</p>{/if}
 
-      {#if view === "history"}
-        <HistoryPanel />
-      {:else if view === "settings"}
-        <SettingsPanel {full} {fast} {busy} {root} {info} {newer} onfull={choose} onupdate={update} />
-      {:else if view === "home" && !full}
-        <div class="stage">
-          <DriveRing {drive} categories={shown?.categories ?? null} />
-          <div class="beside">
-            {#if waiting}
-              <p role="status">{waiting}</p>
-            {:else if scanning}
-              {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
-              <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
-            {:else if !summary}
-              <p role="status">{message}</p>
-            {:else}
-              <CleanCard {offer} plain onclean={() => show("clean")} />
-            {/if}
-          </div>
+    {#if view === "history"}
+      <HistoryPanel />
+    {:else if view === "settings"}
+      <SettingsPanel {fast} {busy} {root} {info} {newer} onupdate={update} />
+    {:else if view === "home"}
+      <div class="stage">
+        <DriveRing {drive} categories={shown?.categories ?? null} onopen={summary ? openKinds : null} />
+        <div class="beside">
+          {#if waiting}
+            <p role="status">{waiting}</p>
+          {:else if scanning}
+            {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
+            <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
+            {#if last}<p class="quiet">Кольори поки що з минулого сканування: {formatWhen(last.at, new Date())}.</p>{/if}
+          {:else if !summary}
+            <p role="status">{message}</p>
+          {:else}
+            <CleanCard {offer} onclean={() => show("clean")} />
+          {/if}
         </div>
-        {#if summary}<SimpleHome spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />{/if}
-        <footer>{@render scanned()}</footer>
-      {:else if waiting}
-        <p role="status">{waiting}</p>
-      {:else if scanning}
-        {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
-        <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
-        {#if view === "home" && last}
-          <p class="quiet">Поки що показую минулий результат: {formatWhen(last.at, new Date())}. Новий з'явиться сам.</p>
-          <Overview
-            {drive}
-            summary={last.summary}
-            offer={undefined}
-            moved={0}
-            removed={0}
-            onopen={openOnMap}
-            onclean={() => show("clean")}
-            oncategory={openCategory}
-            earlier
-          />
-        {/if}
-      {:else if !summary}
-        <p role="status">{message}</p>
-      {:else if view === "home"}
-        <Overview
-          {drive}
-          {summary}
-          {offer}
-          {moved}
-          {removed}
-          onopen={openOnMap}
-          onclean={() => show("clean")}
-          oncategory={openCategory}
-        />
-        <p class="quiet foot">
-          Прочитано {summary.file_count.toLocaleString("uk-UA")} файлів за {formatDuration(summary.elapsed_ms)}{info
-            ? ` · ${info.name} ${info.version}`
-            : ""}
-        </p>
-      {:else if view === "map"}
-        <div class="switch" role="group" aria-label="Як показати">
-          <button type="button" aria-pressed={!asList} onclick={() => (asList = false)}>Плитки</button>
-          <button type="button" aria-pressed={asList} onclick={() => (asList = true)}>Список</button>
-        </div>
-        {#if asList}
-          <FolderView {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
-        {:else}
-          <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
-        {/if}
-      {:else if view === "files"}
-        <BiggestFiles
-          {root}
-          categories={summary.categories.map((c) => c.category)}
-          bind:category
-          {removed}
-          onmenu={(target, at) => menu?.open(target, at)}
-          onopen={openOnMap}
-          marks={marks.files}
-          onmoved={afterPicked}
-          bind:working={cleaning}
-        />
-      {:else if view === "crowded"}
-        <CrowdedFolders {root} {removed} onmenu={(target, at) => menu?.open(target, at)} />
-      {:else if view === "old"}
-        <OldPanel
-          {root}
-          changed={removed + sorted}
-          onmenu={(target, at) => menu?.open(target, at)}
-          marks={marks.old}
-          onmoved={afterPicked}
-          bind:working={cleaning}
-        />
-      {:else if view === "programs"}
-        <ProgramsPanel {root} onmenu={(target, at) => menu?.open(target, at)} />
-      {:else if view === "personal"}
-        <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
-      {:else if view === "twins"}
-        <DuplicatesPanel
-          search={twins}
-          onmenu={(target, at) => menu?.open(target, at)}
-          onmoved={afterMove}
-          bind:working={cleaning}
-        />
+      </div>
+      {#if summary}<HomeTiles spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />{/if}
+      <footer>{@render scanned()}</footer>
+    {:else if waiting}
+      <p role="status">{waiting}</p>
+    {:else if scanning}
+      {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
+      <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
+    {:else if !summary}
+      <p role="status">{message}</p>
+    {:else if view === "map"}
+      <div class="switch" role="group" aria-label="Як показати">
+        <button type="button" aria-pressed={mapAs === "tiles"} onclick={() => (mapAs = "tiles")}>Плитки</button>
+        <button type="button" aria-pressed={mapAs === "list"} onclick={() => (mapAs = "list")}>Список</button>
+        <button type="button" aria-pressed={mapAs === "kinds"} onclick={() => (mapAs = "kinds")}>Типи файлів</button>
+      </div>
+      {#if mapAs === "kinds"}
+        <KindsList {drive} {summary} {moved} oncategory={openCategory} />
+      {:else if mapAs === "list"}
+        <FolderView {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
       {:else}
-        <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
-        {#if driveLetter(drive) === "C:" && !cleaning}
-          <LeftoversCard state={leftovers} fast={fast === true} />
-        {/if}
+        <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
+      {/if}
+    {:else if view === "files"}
+      <BiggestFiles
+        {root}
+        categories={summary.categories.map((c) => c.category)}
+        bind:category
+        {removed}
+        onmenu={(target, at) => menu?.open(target, at)}
+        onopen={openOnMap}
+        marks={marks.files}
+        onmoved={afterPicked}
+        bind:working={cleaning}
+      />
+    {:else if view === "changes"}
+      <ChangesPanel {root} {removed} onopen={openOnMap} />
+    {:else if view === "crowded"}
+      <CrowdedFolders {root} {removed} onmenu={(target, at) => menu?.open(target, at)} />
+    {:else if view === "old"}
+      <OldPanel
+        {root}
+        changed={removed + sorted}
+        onmenu={(target, at) => menu?.open(target, at)}
+        marks={marks.old}
+        onmoved={afterPicked}
+        bind:working={cleaning}
+      />
+    {:else if view === "programs"}
+      <ProgramsPanel {root} onmenu={(target, at) => menu?.open(target, at)} />
+    {:else if view === "personal"}
+      <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
+    {:else if view === "twins"}
+      <DuplicatesPanel
+        search={twins}
+        onmenu={(target, at) => menu?.open(target, at)}
+        onmoved={afterMove}
+        bind:working={cleaning}
+      />
+    {:else}
+      <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
+      {#if driveLetter(drive) === "C:" && !cleaning}
+        <LeftoversCard state={leftovers} fast={fast === true} />
       {/if}
     {/if}
-    <ItemMenu
-      bind:this={menu}
-      {root}
-      onsorted={() => {
-        sorted += 1;
-        // Marks set before may cover what is personal now.
-        twins.reset();
-        if (offer !== "rescan") void loadOffer();
-      }}
-      onremoved={(target, remaining) => {
-        afterPicked(target.bytes, remaining, [pathOf(target)]);
-      }}
-    />
-  </main>
-</div>
+  {/if}
+  <ItemMenu
+    bind:this={menu}
+    {root}
+    onsorted={() => {
+      sorted += 1;
+      // Marks set before may cover what is personal now.
+      twins.reset();
+      if (offer !== "rescan") void loadOffer();
+    }}
+    onremoved={(target, remaining) => {
+      afterPicked(target.bytes, remaining, [pathOf(target)]);
+    }}
+  />
+</main>
 
 <style>
-  .app {
-    display: flex;
-    min-height: 100vh;
-  }
-
   main {
-    flex: 1;
-    min-width: 0;
+    max-width: 960px;
+    min-height: 100vh;
+    margin: 0 auto;
     box-sizing: border-box;
-    padding: 18px 32px 12px 20px;
+    padding: 24px 32px 16px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 16px;
   }
 
-  .simple main {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 24px 32px 16px;
-    gap: 16px;
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .back {
+    margin: 0 auto 0 -14px;
+  }
+
+  .about {
+    margin: -8px 0 0;
+    color: var(--muted);
+    font-size: 15px;
   }
 
   footer {
@@ -535,9 +506,5 @@
 
   header h1 {
     flex: 1;
-  }
-
-  .foot {
-    margin-top: auto;
   }
 </style>

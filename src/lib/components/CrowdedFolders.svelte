@@ -45,7 +45,7 @@
 {:else if found.length === 0}
   <p>Папок, де було б понад 3000 дрібних файлів, немає.</p>
 {:else}
-  <p class="quiet">Тут понад 3000 файлів, менших за 1 МБ. Через них довше копіюються папки й працює антивірус. Програм і Windows у списку немає.</p>
+  <p class="quiet">Пораховано файли, менші за 1 МБ. Програм і Windows у списку немає.</p>
   <p role="status" class="quiet message">{message}</p>
   <ul class="card">
     {#each found as folder ([...folder.folders, folder.name].join("\\"))}

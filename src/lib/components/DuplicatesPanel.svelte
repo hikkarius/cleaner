@@ -134,7 +134,7 @@
   {:else}
     <div class="top">
       <p class="quiet">
-        Зайві копії займають {formatBytes(search.found.spare_bytes)}. Одна копія кожного файлу завжди лишається.
+        Зайві копії займають {formatBytes(search.found.spare_bytes)}.
       </p>
       {#if search.chosen.size > 0}
         <button type="button" class="btn" onclick={() => (search.chosen = new Set())}>Зняти позначки</button>
