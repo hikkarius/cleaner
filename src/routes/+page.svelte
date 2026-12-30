@@ -39,6 +39,7 @@
   import OldPanel from "#lib/components/OldPanel.svelte";
   import PersonalPanel from "#lib/components/PersonalPanel.svelte";
   import BinButton from "#lib/components/BinButton.svelte";
+  import ProgramsPanel from "#lib/components/ProgramsPanel.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
   import SimpleHome from "#lib/components/SimpleHome.svelte";
   import Sidebar, { type View } from "#lib/components/Sidebar.svelte";
@@ -48,6 +49,7 @@
     map: "Карта диска",
     files: "Найбільше на",
     old: "Давно не відкривав на",
+    programs: "Ігри й програми на",
     personal: "Особисте на",
     clean: "Що можна прибрати з",
     twins: "Однакові файли на",
@@ -392,6 +394,8 @@
           onmoved={afterPicked}
           bind:working={cleaning}
         />
+      {:else if view === "programs"}
+        <ProgramsPanel {root} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "personal"}
         <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "twins"}

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type View = "home" | "map" | "files" | "old" | "personal" | "clean" | "twins" | "history";
+  export type View = "home" | "map" | "files" | "old" | "programs" | "personal" | "clean" | "twins" | "history";
 </script>
 
 <script lang="ts">
@@ -38,6 +38,7 @@
     { view: "map", label: "Карта диска", icon: "map" },
     { view: "files", label: "Найбільше", icon: "bars" },
     { view: "old", label: "Давно не відкривав", icon: "clock" },
+    { view: "programs", label: "Ігри й програми", icon: "game" },
     { view: "personal", label: "Особисте", icon: "person" },
     { view: "clean", label: "Можна прибрати", icon: "clean" },
     { view: "twins", label: "Однакові файли", icon: "twins" },

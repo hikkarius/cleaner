@@ -22,6 +22,7 @@ use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
 use cleaner_core::personal::{self, Choices, Personal, Theme};
 use cleaner_core::pick::{Picked, around, recycle_picked, recycle_several, refusal};
+use cleaner_core::programs::{self, Programs};
 use cleaner_core::put_back::{Bin, PutBack, put_back as put_back_from};
 use cleaner_core::scan::{
     Biggest, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
@@ -569,6 +570,33 @@ async fn old_things(
     })
     .await
     .map_err(|_| "failed".to_owned())?
+}
+
+/// The games and programs on the scanned drive, as this computer knows them now. Errors: `no_scan`, `failed`.
+#[tauri::command]
+async fn installed_programs(scans: State<'_, Scans>) -> Result<Programs, String> {
+    let last = last_scan(&scans)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let known = programs::Known::gather();
+        let tree = last.tree.read().map_err(|_| "failed")?;
+        Ok(programs::find(&tree, &last.place(&last.base), &known))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
+}
+
+/// Opens a game's page in Steam or Windows' list of programs, where the person can remove it.
+#[tauri::command]
+fn open_remover(steam: Option<u32>) -> bool {
+    #[cfg(windows)]
+    {
+        programs::open_remover(steam)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = steam;
+        false
+    }
 }
 
 /// How many of each group's biggest items the screen lists.
@@ -1390,6 +1418,8 @@ pub fn run() {
             show_in_explorer,
             open_folder,
             old_things,
+            installed_programs,
+            open_remover,
             crowded_folders,
             what_changed,
             personal_folders,

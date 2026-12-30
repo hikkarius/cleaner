@@ -134,7 +134,7 @@ impl InUse {
 }
 
 /// Whether `path` is `place` or lies in it; `place` is lowercase already.
-fn is_inside(path: &str, place: &str) -> bool {
+pub(crate) fn is_inside(path: &str, place: &str) -> bool {
     path.strip_prefix(place)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
 }
@@ -151,7 +151,7 @@ fn holds_any(places: &[String], path: &str) -> bool {
 
 /// `D:\Tools\App\` as `d:\tools\app`; `None` for anything but a folder or file on a lettered drive.
 #[cfg(any(windows, test))]
-fn tidy(path: &str) -> Option<String> {
+pub(crate) fn tidy(path: &str) -> Option<String> {
     let path = path.trim().trim_matches('"').replace('/', "\\");
     let path = path.trim_start_matches(r"\??\").trim_start_matches(r"\\?\");
     let lettered =
@@ -163,7 +163,7 @@ fn tidy(path: &str) -> Option<String> {
 /// Whether many things share the folder: the top of a drive, a place of Windows, a profile or one of
 /// its main folders (`AppData` goes deeper: `AppData\Local\Programs` is shared too).
 #[cfg(any(windows, test))]
-fn is_shared(folder: &str) -> bool {
+pub(crate) fn is_shared(folder: &str) -> bool {
     let below = below_drive(folder);
     let Some(top) = below.first() else {
         return true;
@@ -181,7 +181,7 @@ fn is_shared(folder: &str) -> bool {
 /// The program file a command line starts, tidied: up to the first `.exe`, `.dll` and so on, for a
 /// path with spaces is often written without quotes.
 #[cfg(any(windows, test))]
-fn program_of(command: &str) -> Option<String> {
+pub(crate) fn program_of(command: &str) -> Option<String> {
     const ENDS: &[&str] = &[
         ".exe", ".dll", ".sys", ".com", ".bat", ".cmd", ".scr", ".ico",
     ];
@@ -203,145 +203,21 @@ fn program_of(command: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-#[allow(unsafe_code)]
+pub(crate) use win::starting_with_windows;
+
+#[cfg(windows)]
 mod win {
     use crate::opened::link_target;
+    use crate::registry::{HIVES, Key, UNINSTALL, subkeys};
     use std::path::{Path, PathBuf};
-    use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
-        REG_SAM_FLAGS, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW,
-        RegOpenKeyExW,
-    };
-    use windows::core::{HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SAM_FLAGS};
 
-    const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
     const APP_PATHS: &str = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
     const WSL: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
     const SHELL_FOLDERS: &str =
         r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
-
-    /// The three places programs register in: for everyone (64 and 32 bits) and for this person.
-    const HIVES: [(HKEY, REG_SAM_FLAGS); 3] = [
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
-        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
-        (HKEY_CURRENT_USER, REG_SAM_FLAGS(0)),
-    ];
-
-    /// An open registry key, closed when dropped.
-    struct Key(HKEY);
-
-    impl Drop for Key {
-        fn drop(&mut self) {
-            // SAFETY: the key was opened by `Key::open` and is closed once.
-            let _ = unsafe { RegCloseKey(self.0) };
-        }
-    }
-
-    impl Key {
-        fn open(parent: HKEY, path: &str, view: REG_SAM_FLAGS) -> Option<Key> {
-            let mut key = HKEY::default();
-            // SAFETY: `path` is a null-ended string and `key` a valid place for the answer.
-            let opened = unsafe {
-                RegOpenKeyExW(
-                    parent,
-                    &HSTRING::from(path),
-                    None,
-                    KEY_READ | view,
-                    &mut key,
-                )
-            };
-            opened.is_ok().then_some(Key(key))
-        }
-
-        /// The text of a value (`""` for the key's own), with `%NAMES%` filled in.
-        fn text(&self, name: &str) -> Option<String> {
-            let name = HSTRING::from(name);
-            let mut size = 0u32;
-            // SAFETY: with no buffer it only measures, in bytes.
-            unsafe {
-                RegGetValueW(
-                    self.0,
-                    PCWSTR::null(),
-                    &name,
-                    RRF_RT_REG_SZ,
-                    None,
-                    None,
-                    Some(&mut size),
-                )
-            }
-            .ok()
-            .ok()?;
-            // Filling in the names can need more than was measured.
-            let mut wide = vec![0u16; size as usize / 2 + 512];
-            let mut size = u32::try_from(wide.len() * 2).ok()?;
-            // SAFETY: `wide` holds `size` bytes.
-            unsafe {
-                RegGetValueW(
-                    self.0,
-                    PCWSTR::null(),
-                    &name,
-                    RRF_RT_REG_SZ,
-                    None,
-                    Some(wide.as_mut_ptr().cast()),
-                    Some(&mut size),
-                )
-            }
-            .ok()
-            .ok()?;
-            let end = wide
-                .iter()
-                .position(|&unit| unit == 0)
-                .unwrap_or(wide.len());
-            Some(String::from_utf16_lossy(&wide[..end]))
-        }
-
-        fn names(&self, read: impl Fn(HKEY, u32, PWSTR, &mut u32) -> bool) -> Vec<String> {
-            let mut names = Vec::new();
-            // Longer than any key (255) or value name (16383) can be.
-            let mut wide = vec![0u16; 16_384];
-            for index in 0.. {
-                let mut len = wide.len() as u32;
-                if !read(self.0, index, PWSTR(wide.as_mut_ptr()), &mut len) {
-                    break;
-                }
-                names.push(String::from_utf16_lossy(&wide[..len as usize]));
-            }
-            names
-        }
-
-        fn keys(&self) -> Vec<Key> {
-            self.names(|key, index, name, len| {
-                // SAFETY: `name` has room for `len` units.
-                unsafe { RegEnumKeyExW(key, index, Some(name), len, None, None, None, None) }
-                    .is_ok()
-            })
-            .iter()
-            .filter_map(|name| Key::open(self.0, name, REG_SAM_FLAGS(0)))
-            .collect()
-        }
-
-        fn values(&self) -> Vec<String> {
-            self.names(|key, index, name, len| {
-                let kind: Option<*mut u32> = None;
-                // SAFETY: `name` has room for `len` units.
-                unsafe { RegEnumValueW(key, index, Some(name), len, None, kind, None, None) }
-                    .is_ok()
-            })
-            .iter()
-            .filter_map(|name| self.text(name))
-            .collect()
-        }
-    }
-
-    fn subkeys(path: &str) -> Vec<Key> {
-        HIVES
-            .iter()
-            .filter_map(|&(hive, view)| Key::open(hive, path, view))
-            .flat_map(|key| key.keys())
-            .collect()
-    }
 
     /// Command lines and files of programs that Windows knows.
     pub(super) fn commands() -> Vec<String> {
@@ -360,9 +236,37 @@ mod win {
                 .filter_map(|key| key.text("ImagePath")),
         );
         for (hive, view) in HIVES {
-            found.extend(Key::open(hive, RUN, view).iter().flat_map(Key::values));
+            let values = Key::open(hive, RUN, view).map(|key| key.values());
+            found.extend(values.into_iter().flatten().map(|(_, command)| command));
         }
         found.extend(shortcuts());
+        found
+    }
+
+    /// Command lines of what starts by itself: services, and programs the person has not turned off in Task Manager.
+    pub(crate) fn starting_with_windows() -> Vec<String> {
+        const APPROVED: &str =
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+        const AUTOMATIC: u32 = 2;
+        let mut found: Vec<String> = subkeys(SERVICES)
+            .iter()
+            .filter(|key| key.number("Start") == Some(AUTOMATIC))
+            .filter_map(|key| key.text("ImagePath"))
+            .collect();
+        // An odd first byte is how Task Manager notes "off".
+        let off: Vec<String> = subkeys(APPROVED)
+            .iter()
+            .flat_map(Key::bytes)
+            .filter(|(_, data)| data.first().is_some_and(|byte| byte & 1 == 1))
+            .map(|(name, _)| name)
+            .collect();
+        for (hive, view) in HIVES {
+            for (name, command) in Key::open(hive, RUN, view).iter().flat_map(Key::values) {
+                if !off.contains(&name) {
+                    found.push(command);
+                }
+            }
+        }
         found
     }
 
@@ -382,7 +286,7 @@ mod win {
     /// Documents, Desktop, Downloads and the rest, where they are now.
     pub(super) fn main_folders() -> Vec<String> {
         Key::open(HKEY_CURRENT_USER, SHELL_FOLDERS, REG_SAM_FLAGS(0))
-            .map(|key| key.values())
+            .map(|key| key.values().into_iter().map(|(_, path)| path).collect())
             .unwrap_or_default()
     }
 

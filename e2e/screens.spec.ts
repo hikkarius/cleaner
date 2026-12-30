@@ -1,6 +1,6 @@
 import { ANSWERS, answerWith, callsOf, NOW, expect, FILM, SPARE, test } from "./window.ts";
 
-const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Давно не відкривав", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
+const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Давно не відкривав", "Ігри й програми", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
 
 for (const theme of ["dark", "light"]) {
   // The smallest window the program allows, and a big screen.
@@ -105,6 +105,25 @@ test("what was not opened for long is looked for by age", async ({ window }) => 
   await window.getByRole("button", { name: "Відкрити: Стара система" }).click();
   expect((await callsOf(window, "open_folder"))[0][1]).toMatchObject({ name: "Стара система" });
   await window.getByRole("button", { name: "Дії: Стара система" }).click();
+  await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
+});
+
+test("games and programs tell when they were started, and are removed where they belong", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Ігри й програми" }).click();
+  const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
+  await expect(row("The Witcher")).toContainText("Востаннє грав 2 р. тому, за даними Steam");
+  await expect(row("Гра без Steam")).toContainText("Коли запускав, Windows не знає");
+  await expect(row("Відеоредактор")).toContainText("Востаннє запускав приблизно 3 міс. тому");
+  await expect(row("Месенджер")).toContainText("Запускається разом із Windows");
+  await expect(row("Калькулятор")).toHaveCount(0);
+  await window.getByRole("button", { name: "Показати дрібні" }).click();
+  await expect(row("Калькулятор")).toBeVisible();
+
+  await window.getByRole("button", { name: "Відкрити в Steam: Dota 2" }).click();
+  await window.getByRole("button", { name: "Відкрити в Параметрах: Відеоредактор" }).click();
+  expect((await callsOf(window, "open_remover")).map(([, args]) => args)).toEqual([{ steam: 570 }, { steam: null }]);
+
+  await window.getByRole("button", { name: "Дії: Dota 2" }).click();
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
 });
 
@@ -299,10 +318,12 @@ test.describe("the simple version", () => {
     const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
     await expect(row("Великі файли")).toContainText("4 файли від 1 ГБ 18 ГБ");
     await expect(row("Давно не відкривав")).toContainText("12 ГБ");
+    await expect(row("Ігри й програми")).toContainText("3 гри і коли ти в них грав 101 ГБ");
     for (const [button, title] of [
       ["Переглянути і прибрати", "Що можна прибрати"],
       ["Переглянути: Великі файли", "Найбільше"],
       ["Переглянути: Давно не відкривав", "Давно не відкривав"],
+      ["Переглянути: Ігри й програми", "Ігри й програми"],
       ["Шукати: Однакові файли", "Однакові файли"],
       ["Історія", "Історія прибирань"],
     ]) {

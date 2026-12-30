@@ -2,6 +2,7 @@
   import type { CleanupOffer, NoOffer } from "#lib/cleanup.ts";
   import { count, formatBytes } from "#lib/format.ts";
   import { loadBiggestFiles } from "#lib/scan.ts";
+  import { loadPrograms } from "#lib/programs.ts";
   import { loadOld } from "#lib/stale.ts";
   import CleanCard from "./CleanCard.svelte";
   import Icon from "./Icon.svelte";
@@ -25,6 +26,7 @@
   type Sum = { count: number; bytes: number };
   let big = $state<Sum | null>(null);
   let old = $state<Sum | null>(null);
+  let games = $state<Sum | null>(null);
 
   /** The same things as in the list behind the button, whether or not they can go from here. */
   const sum = (things: { bytes: number }[]): Sum => ({
@@ -35,6 +37,14 @@
   const things = (of: Sum | null) =>
     of?.count ? `${count(of.count, "річ", "речі", "речей")}, яких понад рік не чіпав` : "Понад рік не чіпав";
 
+  const played = (of: Sum | null) => (of?.count ? `${count(of.count, "гра", "гри", "ігор")} і коли ти в них грав` : "Скільки займають і коли запускав");
+
+  void loadPrograms().then((found) => {
+    const all = found?.list ?? [];
+    const own = all.filter((program) => program.is_game);
+    games = { count: own.length, bytes: sum(all).bytes };
+  });
+
   $effect(() => {
     void changed;
     void loadBiggestFiles(null, "", false).then(({ files }) => (big = sum(files)));
@@ -44,6 +54,7 @@
   let rows = $derived<{ view: View; icon: string; title: string; what: string; bytes: number | null; go: string }[]>([
     { view: "files", icon: "bars", title: "Великі файли", what: files(big), bytes: big?.bytes ?? null, go: "Переглянути" },
     { view: "old", icon: "clock", title: "Давно не відкривав", what: things(old), bytes: old?.bytes ?? null, go: "Переглянути" },
+    { view: "programs", icon: "game", title: "Ігри й програми", what: played(games), bytes: games?.bytes ?? null, go: "Переглянути" },
     {
       view: "twins",
       icon: "twins",

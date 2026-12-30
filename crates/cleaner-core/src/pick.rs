@@ -418,7 +418,7 @@ pub fn open_there(path: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn explorer(arguments: &str) -> bool {
+pub(crate) fn explorer(arguments: &str) -> bool {
     use std::os::windows::process::CommandExt;
     // The whole path, so no other `explorer.exe` can be taken for it. A quote cannot be in a name.
     let Some(windows) = std::env::var_os("SystemRoot") else {
