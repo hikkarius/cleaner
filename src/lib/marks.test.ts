@@ -28,6 +28,14 @@ describe("marks", () => {
     expect(marks.things.map((t) => t.name)).toEqual(["b.mkv"]);
   });
 
+  it("keeps no marks once the marking ends", () => {
+    const marks = new Marks();
+    marks.turn(true);
+    marks.set(file("c.zip"), true);
+    marks.turn(false);
+    expect([marks.on, marks.things]).toEqual([false, []]);
+  });
+
   it("says why a thing can't be marked", () => {
     expect(whyNotMarked({ refusal: null, personal: null })).toBe("");
     expect(whyNotMarked({ refusal: "game", personal: false })).toContain("Гру");

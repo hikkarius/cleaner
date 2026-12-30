@@ -5,7 +5,7 @@
   import { joinPath, loadBiggestFiles, type FileHit } from "#lib/scan.ts";
   import { openedLine } from "#lib/opened.ts";
   import type { At, Target } from "#lib/pick.ts";
-  import type { Marks } from "#lib/marks.svelte.ts";
+  import { whyNotMarked, type Marks } from "#lib/marks.svelte.ts";
   import MarkBox from "./MarkBox.svelte";
   import MarkedBar from "./MarkedBar.svelte";
   import MoreButton from "./MoreButton.svelte";
@@ -46,6 +46,12 @@
     onmenu({ folders, name, is_folder: false, bytes, refusal, what: file.class.what }, at);
   }
 
+  /** While things are marked, the whole row marks; otherwise it opens the folder. */
+  function press(file: FileHit) {
+    if (!marks.on) onopen(file.folders);
+    else if (!whyNotMarked(file)) marks.set({ ...file, is_folder: false }, !marks.has(file));
+  }
+
   let named = $state("");
 
   let shown: Category | null | undefined;
@@ -83,8 +89,8 @@
           menu(file, { x: event.clientX, y: event.clientY });
         }}
       >
-        <MarkBox {marks} thing={{ ...file, is_folder: false }} />
-        <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
+        {#if marks.on}<MarkBox {marks} thing={{ ...file, is_folder: false }} />{/if}
+        <button type="button" class="row" onclick={() => press(file)} title={marks.on ? whyNotMarked(file) || "Позначити" : "Відкрити папку цього файлу"}>
           <span class="text">
             <span class="name">{file.name}</span>
             <span class="where">{joinPath(root, file.folders)}{openedLine(file.opened, file.modified, now) ? ` · ${openedLine(file.opened, file.modified, now)}` : ""}</span>

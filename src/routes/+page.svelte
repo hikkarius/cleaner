@@ -32,6 +32,7 @@
   import ItemMenu from "#lib/components/ItemMenu.svelte";
   import Overview from "#lib/components/Overview.svelte";
   import LeftoversCard from "#lib/components/LeftoversCard.svelte";
+  import MarkSwitch from "#lib/components/MarkSwitch.svelte";
   import OldPanel from "#lib/components/OldPanel.svelte";
   import PersonalPanel from "#lib/components/PersonalPanel.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
@@ -116,8 +117,8 @@
     removed = 0;
     moved = 0;
     twins.reset();
-    marks.files.clear();
-    marks.old.clear();
+    marks.files.turn(false);
+    marks.old.turn(false);
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onScanProgress((p) => (progress = p));
@@ -265,9 +266,12 @@
           <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
         {/if}
       {:else if view === "files"}
-        <div class="switch" inert={cleaning} role="group" aria-label="Що показати">
-          <button type="button" aria-pressed={!crowded} onclick={() => (crowded = false)}>Великі файли</button>
-          <button type="button" aria-pressed={crowded} onclick={() => (crowded = true)}>Багато дрібних</button>
+        <div class="tools">
+          <div class="switch" inert={cleaning} role="group" aria-label="Що показати">
+            <button type="button" aria-pressed={!crowded} onclick={() => (crowded = false)}>Великі файли</button>
+            <button type="button" aria-pressed={crowded} onclick={() => (crowded = true)}>Багато дрібних</button>
+          </div>
+          {#if !crowded}<MarkSwitch marks={marks.files} disabled={cleaning} />{/if}
         </div>
         {#if crowded}
           <CrowdedFolders {root} {removed} onmenu={(target, at) => menu?.open(target, at)} />

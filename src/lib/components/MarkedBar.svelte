@@ -52,6 +52,7 @@
     outcome = moved.outcome;
     // What stayed is named by its reason, so its marks go too; what was not reached stays marked.
     marks.drop(marks.things.slice(0, marks.things.length - moved.outcome.not_reached).map(pathOf));
+    if (marks.things.length === 0) marks.turn(false);
     onmoved(moved.outcome.recycled_bytes, moved.remaining, moved.gone);
   }
 </script>

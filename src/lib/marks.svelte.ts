@@ -16,6 +16,8 @@ export function whyNotMarked(thing: { refusal: Refusal | null; personal: unknown
 
 /** The things marked in one list. They stay marked while the list is filtered or another screen is open. */
 export class Marks {
+  /** Whether the person marks things now, so the list shows its checkboxes. */
+  on = $state(false);
   things = $state.raw<Marked[]>([]);
   bytes = $derived(this.things.reduce((sum, thing) => sum + thing.bytes, 0));
   #paths = $derived(new Set(this.things.map(pathOf)));
@@ -38,6 +40,12 @@ export class Marks {
 
   clear() {
     this.things = [];
+  }
+
+  /** Starts or ends the marking; no mark stays where it can't be seen. */
+  turn(on: boolean) {
+    this.on = on;
+    if (!on) this.clear();
   }
 }
 

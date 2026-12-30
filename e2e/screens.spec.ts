@@ -137,11 +137,14 @@ test("what grew since an earlier scan is on the first screen and opens", async (
 test("several files are marked and go together only after a yes", async ({ window }) => {
   await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
   const box = (name: string) => window.getByRole("checkbox", { name: `Позначити: ${name}` });
+  await expect(window.getByRole("checkbox")).toHaveCount(0);
+  await window.getByRole("button", { name: "Вибрати кілька" }).click();
   await expect(box("Урок 1.mp4")).toBeDisabled(); // personal
   await expect(box("pak01_dir.vpk")).toBeDisabled(); // a game
   await box("Стрім.mp4").check();
   await window.getByRole("searchbox").fill("запис");
-  await box("Запис екрана.mkv").check();
+  await window.getByRole("button", { name: /^Запис екрана/ }).click(); // the row marks too
+  await expect(box("Запис екрана.mkv")).toBeChecked();
   await expect(window.getByText("Вибрано: 2 файли, 13 ГБ")).toBeVisible();
 
   await window.getByRole("button", { name: "Прибрати…" }).click();
@@ -159,14 +162,15 @@ test("several files are marked and go together only after a yes", async ({ windo
       { folders: ["Users", "a", "Downloads"], name: "Запис екрана.mkv" },
     ],
   });
-  await expect(box("Стрім.mp4")).not.toBeChecked();
+  await expect(window.getByRole("checkbox")).toHaveCount(0);
 });
 
 test("old things are marked too, and personal ones are not", async ({ window }) => {
   await window.getByRole("navigation").getByRole("button", { name: "Давно не відкривав" }).click();
+  await window.getByRole("button", { name: "Вибрати кілька" }).click();
   await expect(window.getByRole("checkbox", { name: "Позначити: Весілля 2023.mp4" })).toBeDisabled();
   await window.getByRole("checkbox", { name: "Позначити: film.mkv" }).check();
   await expect(window.getByText("Вибрано: 1 файл, 2 ГБ")).toBeVisible();
-  await window.getByRole("button", { name: "Зняти позначки" }).click();
+  await window.getByRole("button", { name: "Закінчити вибір" }).click();
   await expect(window.getByText("Вибрано:")).toBeHidden();
 });

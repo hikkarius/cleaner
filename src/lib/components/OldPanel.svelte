@@ -12,6 +12,7 @@
   import Icon from "./Icon.svelte";
   import type { Marks } from "#lib/marks.svelte.ts";
   import MarkBox from "./MarkBox.svelte";
+  import MarkSwitch from "./MarkSwitch.svelte";
   import MarkedBar from "./MarkedBar.svelte";
   import MoreButton from "./MoreButton.svelte";
 
@@ -72,10 +73,13 @@
       .join(" · ");
 </script>
 
-<div class="switch" inert={working} role="group" aria-label="Скільки не відкривав">
-  {#each AGES as age (age.days)}
-    <button type="button" aria-pressed={days === age.days} onclick={() => choose(age.days)}>{age.label}</button>
-  {/each}
+<div class="tools">
+  <div class="switch" inert={working} role="group" aria-label="Скільки не відкривав">
+    {#each AGES as age (age.days)}
+      <button type="button" aria-pressed={days === age.days} onclick={() => choose(age.days)}>{age.label}</button>
+    {/each}
+  </div>
+  <MarkSwitch {marks} disabled={working} />
 </div>
 
 {#if found === undefined}
@@ -96,7 +100,7 @@
             menu(old, { x: event.clientX, y: event.clientY });
           }}
         >
-          <MarkBox {marks} thing={old} />
+          {#if marks.on}<MarkBox {marks} thing={old} />{/if}
           <span class="icon"><Icon name={old.is_folder ? "folder" : "file"} /></span>
           <span class="text">
             <span class="name" title={old.name}>{old.name}{#if old.personal}<span class="own">особисте</span>{/if}</span>
@@ -137,7 +141,7 @@
     align-items: center;
     gap: 14px;
     min-height: 58px;
-    padding: 4px;
+    padding: 4px 4px 4px 12px;
   }
 
   li + li {
