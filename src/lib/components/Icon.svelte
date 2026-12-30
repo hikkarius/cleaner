@@ -24,6 +24,7 @@
     work: "M4 8h16v11H4zM9 8V5h6v3M4 13h16",
     photo: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4",
     folder: "M3 6h6l2 2h10v11H3z",
+    changes: "M3 17l6-6 4 4 8-8M15 7h6v6",
     plus: "M12 5v14M5 12h14",
     clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.500 2",
     spark: "M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z",

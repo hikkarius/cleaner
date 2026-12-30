@@ -4,17 +4,13 @@
   import FastMode from "./FastMode.svelte";
 
   let {
-    full,
     fast,
     busy,
     root,
     info,
     newer,
-    onfull,
     onupdate,
   }: {
-    /** Whether the full version is on. */
-    full: boolean;
     /** Whether the program has administrator rights; null outside the Tauri window. */
     fast: boolean | null;
     busy: boolean;
@@ -23,7 +19,6 @@
     info: AppInfo | null;
     /** A newer version to offer, if any. */
     newer: string | null;
-    onfull: (full: boolean) => void;
     onupdate: (version: string) => void;
   } = $props();
 
@@ -36,13 +31,6 @@
 </script>
 
 <ul>
-  <li>
-    <span class="text"><strong>Версія</strong><span class="quiet">Проста: головне на одному екрані. Повна: ще карта диска, особисте й зміни.</span></span>
-    <div class="switch" role="group" aria-label="Версія">
-      <button type="button" disabled={busy} aria-pressed={!full} onclick={() => onfull(false)}>Проста</button>
-      <button type="button" disabled={busy} aria-pressed={full} onclick={() => onfull(true)}>Повна</button>
-    </div>
-  </li>
   <li>
     <span class="text"><strong>Тема</strong></span>
     <div class="switch" role="group" aria-label="Тема">

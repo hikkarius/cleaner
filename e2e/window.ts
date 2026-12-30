@@ -302,7 +302,7 @@ export const test = base.extend<{ window: Page; opened: Opened }>({
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(NOW * 1000);
-    await page.addInitScript((kept) => Object.entries(kept).forEach(([key, value]) => localStorage.setItem(key, value)), { look: "full", ...opened.kept });
+    await page.addInitScript((kept) => Object.entries(kept).forEach(([key, value]) => localStorage.setItem(key, value)), opened.kept ?? {});
     await page.addInitScript((answers) => {
       const calls: Call[] = [];
       let last = 0;

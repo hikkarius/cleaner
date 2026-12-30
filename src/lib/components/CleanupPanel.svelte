@@ -166,7 +166,6 @@
 {:else if groups.length === 0}
   <p class="quiet">Тут нема чого прибирати: тимчасових файлів, кешів і старих інсталяторів не знайдено.</p>
 {:else}
-  <p class="quiet">Програма прибирає лише те, що створюється знову або що ти сам позначиш. Усе йде в Кошик.</p>
   <ul class="groups">
     {#each groups as group (group.group)}
       <li class="group card">
