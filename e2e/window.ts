@@ -3,7 +3,7 @@ import { test as base, expect, type Page } from "@playwright/test";
 const GB = 1024 ** 3;
 const DAY = 86_400;
 /** 29 December 2026; the page's own clock is set to it. */
-const NOW = 1_798_531_200;
+export const NOW = 1_798_531_200;
 
 const kind = (kind: string, safety: string, what: string) => ({ kind, safety, what });
 const VIDEO = kind("video", "review", "Відео.");
@@ -217,19 +217,26 @@ const ANSWERS: Record<string, unknown> = {
   choose_folder: ["Users", "a", "Downloads", "Уроки"],
   add_personal: "tutoring",
   open_folder: true,
-  recycle_items: { recycled: 1, recycled_bytes: 9 * GB, not_reached: 0, left: [] },
-  recycle_entry: { bytes: 412 * GB, in_cloud: 0, file_count: 812_000, folder_count: 140_000, categories },
+  recycle_items: { recycled: 1, recycled_bytes: 9 * GB, at: NOW, not_reached: 0, left: [] },
+  recycle_entry: {
+    at: NOW,
+    remaining: { bytes: 412 * GB, in_cloud: 0, file_count: 812_000, folder_count: 140_000, categories },
+  },
+  still_in_bin: [[NOW - 600, 1243]],
+  put_back: { count: 2, bytes: 13 * GB, missing: 0, taken: 0, failed: 0, unnamed: 0 },
+  can_open: true,
+  open_file: true,
   find_duplicates: {
     spare_bytes: 9 * GB,
     hidden_groups: 0,
     groups: [{ bytes: 9 * GB, files: [twin(SPARE, false), twin(FILM, true)] }],
   },
   recycle_duplicates: {
-    outcome: { recycled: 1, recycled_bytes: 9 * GB, not_reached: 0, left: [] },
+    outcome: { recycled: 1, recycled_bytes: 9 * GB, at: NOW, not_reached: 0, left: [] },
     remaining: { bytes: 423 * GB },
   },
   recycle_marked: {
-    outcome: { recycled: 2, recycled_bytes: 13 * GB, not_reached: 0, left: [] },
+    outcome: { recycled: 2, recycled_bytes: 13 * GB, at: NOW, not_reached: 0, left: [] },
     remaining: { bytes: 419 * GB },
   },
   past_cleanups: {

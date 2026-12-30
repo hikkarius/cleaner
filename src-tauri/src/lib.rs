@@ -3,7 +3,7 @@
 use cleaner_core::AppInfo;
 use cleaner_core::categories::{Category, CategoryTotal, category_totals};
 use cleaner_core::changes::{self, Changes, Sizes};
-use cleaner_core::classify::{below_drive, classify, drive_of};
+use cleaner_core::classify::{below_drive, classify, drive_of, is_for_looking};
 use cleaner_core::clean::{
     Candidate, Checks, CleanupOffer, Outcome, Why, elsewhere, plan, recycle, summarize,
 };
@@ -21,6 +21,7 @@ use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
 use cleaner_core::personal::{self, Choices, Personal, Theme};
 use cleaner_core::pick::{Picked, around, recycle_picked, recycle_several, refusal};
+use cleaner_core::put_back::{Bin, PutBack, put_back as put_back_from};
 use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanMethod, ScanProgress, ScanSummary,
     find_folder, largest_files, list_entries, note_personal,
@@ -575,7 +576,7 @@ async fn recycle_items(
                 !worker.state::<Scans>().stop_cleanup.load(Ordering::SeqCst)
             },
         );
-        remember(&worker, std::mem::take(&mut outcome.gone));
+        outcome.at = remember(&worker, std::mem::take(&mut outcome.gone));
         outcome
     })
     .await
@@ -610,6 +611,14 @@ impl Remaining {
     }
 }
 
+/// What came of moving one thing.
+#[derive(serde::Serialize)]
+struct EntryMoved {
+    /// Its time in the history, by which it can be put back.
+    at: Option<u64>,
+    remaining: Remaining,
+}
+
 /// Sends one thing of the last scan, picked by hand, to the Recycle Bin: `name` in the folder at
 /// `folders` from the scanned root down. The rules and the disk are asked again first. Takes it out
 /// of the scan too, and says what remains. Something personal goes only when `reviewed`: the person has
@@ -622,7 +631,7 @@ async fn recycle_entry(
     folders: Vec<String>,
     name: String,
     reviewed: bool,
-) -> Result<Remaining, String> {
+) -> Result<EntryMoved, String> {
     if !runs_as_signed_in_person() {
         return Err("other_user".into());
     }
@@ -644,14 +653,14 @@ async fn recycle_entry(
         let mut tree = last.tree.write().map_err(|_| "failed")?;
         let bytes = tree.remove(&folders, &name).unwrap_or(0);
         last.forget_personal();
-        remember(
-            &app,
-            vec![Gone {
-                path: picked.path,
-                bytes,
-            }],
-        );
-        Ok(Remaining::of(&tree, &last.base))
+        let gone = Gone {
+            path: picked.path,
+            bytes,
+        };
+        Ok(EntryMoved {
+            at: remember(&app, vec![gone]),
+            remaining: Remaining::of(&tree, &last.base),
+        })
     })
     .await
     .map_err(|_| "failed".to_owned())?;
@@ -774,7 +783,7 @@ async fn recycle_duplicates(
             tree.remove(&twin.folders, &twin.name);
         }
         last.forget_personal();
-        remember(&app, std::mem::take(&mut outcome.gone));
+        outcome.at = remember(&app, std::mem::take(&mut outcome.gone));
         Ok(SeveralMoved {
             outcome,
             remaining: Remaining::of(&tree, &last.base),
@@ -859,7 +868,7 @@ async fn recycle_marked(
             }
         }
         last.forget_personal();
-        remember(&app, std::mem::take(&mut outcome.gone));
+        outcome.at = remember(&app, std::mem::take(&mut outcome.gone));
         Ok(SeveralMoved {
             outcome,
             remaining: Remaining::of(&tree, &last.base),
@@ -885,12 +894,44 @@ fn data_file(app: &AppHandle, name: &str) -> Option<PathBuf> {
 }
 
 /// Writes down what has just gone. The things are already in the Recycle Bin, so a history that
-/// can't be written is no reason to tell the person the clean-up failed.
-fn remember(app: &AppHandle, gone: Vec<Gone>) {
-    if let (Some(file), Some(record)) = (data_file(app, HISTORY), Record::new(now_seconds(), gone))
-    {
-        let _ = history::add(&file, &record);
+/// can't be written is no reason to tell the person the clean-up failed. Returns the record's time, by which
+/// it can be put back.
+fn remember(app: &AppHandle, gone: Vec<Gone>) -> Option<u64> {
+    let record = Record::new(now_seconds(), gone)?;
+    history::add(&data_file(app, HISTORY)?, &record).ok()?;
+    Some(record.at)
+}
+
+/// How many things of each past clean-up are still in the Recycle Bin: its time and their number.
+#[tauri::command]
+async fn still_in_bin(app: AppHandle) -> Vec<(u64, u64)> {
+    let file = data_file(&app, HISTORY);
+    tauri::async_runtime::spawn_blocking(move || {
+        let records = file.map(|file| history::full(&file)).unwrap_or_default();
+        let bin = Bin::of(&records);
+        records.iter().map(|r| (r.at, bin.count(r))).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Puts the things of the clean-up written down at `at` back from the Recycle Bin, never over anything.
+/// The scan does not know them again until the next one. Errors: `other_user`, `failed`.
+#[tauri::command]
+async fn put_back(app: AppHandle, at: u64) -> Result<PutBack, String> {
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
     }
+    let file = data_file(&app, HISTORY).ok_or("failed")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut records = history::full(&file);
+        records.retain(|record| record.at == at);
+        let bin = Bin::of(&records);
+        let record = records.first().ok_or("failed")?;
+        Ok(put_back_from(record, &bin))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?
 }
 
 /// Past clean-ups, newest first.
@@ -930,8 +971,27 @@ async fn open_folder(
         .is_some_and(|picked| picked.is_folder && open(&picked.path)))
 }
 
+/// Whether the program opens files with this name: only what shows something, never a program.
+#[tauri::command]
+fn can_open(name: String) -> bool {
+    is_for_looking(&name)
+}
+
+/// Opens a file of the last scan in the person's own program for it. `false` when it could not.
+#[tauri::command]
+async fn open_file(
+    scans: State<'_, Scans>,
+    folders: Vec<String>,
+    name: String,
+) -> Result<bool, String> {
+    let last = last_scan(&scans)?;
+    Ok(last
+        .find(&folders, &name)
+        .is_some_and(|picked| !picked.is_folder && is_for_looking(&name) && open(&picked.path)))
+}
+
 #[cfg(windows)]
-use cleaner_core::pick::{open_folder as open, reveal};
+use cleaner_core::pick::{open_there as open, reveal};
 
 #[cfg(not(windows))]
 fn reveal(_path: &str) -> bool {
@@ -1197,6 +1257,10 @@ pub fn run() {
             add_personal,
             choose_folder,
             past_cleanups,
+            still_in_bin,
+            put_back,
+            can_open,
+            open_file,
             look_at_leftovers,
             clean_leftovers,
             open_storage_settings,

@@ -41,10 +41,13 @@ export const REFUSALS: Record<Refusal, string> = {
 
 type Remaining = Pick<ScanSummary, "bytes" | "in_cloud" | "file_count" | "folder_count" | "categories">;
 
+/** What came of moving one thing; `at` is its time in the history, by which it can be put back. */
+type EntryMoved = { at: number | null; remaining: Remaining };
+
 /** Sends one thing to the Recycle Bin: what the disk holds after that, or why it stayed. */
-export async function recycleEntry(target: Target, reviewed: boolean): Promise<Remaining | string> {
+export async function recycleEntry(target: Target, reviewed: boolean): Promise<EntryMoved | string> {
   try {
-    return await invoke<Remaining>("recycle_entry", { folders: target.folders, name: target.name, reviewed });
+    return await invoke<EntryMoved>("recycle_entry", { folders: target.folders, name: target.name, reviewed });
   } catch (error) {
     if (error === "personal") return "Це особисте. Відкрий, переглянь і спробуй знову.";
     if (error === "other_user") return "Програма працює від імені іншого облікового запису, тож прибирання вимкнене.";
@@ -66,6 +69,24 @@ export async function showInExplorer(target: Target): Promise<boolean> {
 export async function openFolder(folder: { folders: string[]; name: string }): Promise<boolean> {
   try {
     return await invoke<boolean>("open_folder", { folders: folder.folders, name: folder.name });
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the program opens files with this name: only what shows something, never a program. */
+export async function canOpen(name: string): Promise<boolean> {
+  try {
+    return await invoke<boolean>("can_open", { name });
+  } catch {
+    return false;
+  }
+}
+
+/** Opens a file in the person's own program for it; false if it could not. */
+export async function openFile(file: { folders: string[]; name: string }): Promise<boolean> {
+  try {
+    return await invoke<boolean>("open_file", { folders: file.folders, name: file.name });
   } catch {
     return false;
   }

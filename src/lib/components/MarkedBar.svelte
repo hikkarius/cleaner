@@ -1,17 +1,21 @@
 <script lang="ts">
   import { cancelCleanup, leftByReason, onCleanupProgress, openRecycleBin, type CleanupProgress, type Outcome } from "#lib/cleanup.ts";
   import { count, formatBytes } from "#lib/format.ts";
-  import { pathOf, recycleMarked, type Marked, type Marks } from "#lib/marks.svelte.ts";
+  import { pathOf, recycleMarked, type Markable, type Marked, type Marks } from "#lib/marks.svelte.ts";
   import { joinPath, type ScanSummary } from "#lib/scan.ts";
+  import PutBackButton from "./PutBackButton.svelte";
 
   let {
     root,
     marks,
+    list,
     onmoved,
     working = $bindable(),
   }: {
     root: string;
     marks: Marks;
+    /** What the list shows now. */
+    list: Markable[];
     /** Things went to the Recycle Bin: their size, what the disk holds now, and their paths below the root. */
     onmoved: (bytes: number, remaining: Partial<ScanSummary>, gone: string[]) => void;
     /** Things are moving to the Recycle Bin now, so the rest of the window must wait. */
@@ -39,6 +43,18 @@
     dialog?.showModal();
   }
 
+  /** Ctrl+A, Delete and Esc, as in Windows Explorer; what has its own use of a key keeps it. */
+  function onkeydown(event: KeyboardEvent) {
+    const on = event.target instanceof HTMLElement ? event.target : null;
+    const elsewhere = document.querySelector("dialog[open], [popover]:popover-open") || on?.closest("[type=search]");
+    if (!marks.on || working || elsewhere) return;
+    if (event.code === "KeyA" && event.ctrlKey) marks.all(list);
+    else if (event.key === "Delete" && marks.things.length > 0) ask();
+    else if (event.key === "Escape") marks.turn(false);
+    else return;
+    event.preventDefault();
+  }
+
   async function move() {
     dialog?.close();
     working = true;
@@ -57,6 +73,8 @@
   }
 </script>
 
+<svelte:window {onkeydown} />
+
 {#if working}
   <div class="bar">
     <div class="moving">
@@ -65,7 +83,7 @@
     </div>
     <button type="button" class="btn" onclick={cancelCleanup}>Зупинити</button>
   </div>
-{:else if marks.things.length > 0 || outcome || failed}
+{:else if marks.on || outcome || failed}
   <div class="bar">
     <div role="status">
       {#if failed}
@@ -79,14 +97,19 @@
       {/if}
       {#if marks.things.length > 0}
         <p>Вибрано: {howMany(marks.things)}, <strong>{formatBytes(marks.bytes)}</strong></p>
+      {:else if marks.on}
+        <p>Познач, що прибрати. Shift позначає кілька підряд, Ctrl+A усе в списку, Esc закінчує вибір.</p>
       {/if}
     </div>
     <div class="buttons">
-      {#if outcome && outcome.recycled > 0}<button type="button" class="btn" onclick={openRecycleBin}>Відкрити Кошик</button>{/if}
+      {#if outcome && outcome.recycled > 0}
+        {#if outcome.at !== null}<PutBackButton at={outcome.at} />{/if}
+        <button type="button" class="btn" onclick={openRecycleBin}>Відкрити Кошик</button>
+      {/if}
       {#if marks.things.length > 0}
         <button type="button" class="btn" onclick={() => marks.clear()}>Зняти позначки</button>
         <button type="button" class="btn primary" onclick={ask}>Прибрати…</button>
-      {:else}
+      {:else if outcome || failed}
         <button
           type="button"
           class="btn"

@@ -6,6 +6,8 @@
 
 use cleaner_core::clean::{Candidate, Checks, Group, Why, recycle, to_recycle_bin};
 use cleaner_core::drives::is_fixed;
+use cleaner_core::history::{Gone, Record};
+use cleaner_core::put_back::{Bin, put_back};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -75,6 +77,23 @@ fn a_file_goes_to_the_recycle_bin_and_not_away_for_good() {
         before + 1,
         "and is now in the Recycle Bin"
     );
+
+    // And from there back to where it was, as if it had never gone.
+    let gone = Gone {
+        path: file.to_str().expect("text").to_owned(),
+        bytes: 4096,
+    };
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    let record = Record::new(at, vec![gone]).expect("record");
+    let records = std::slice::from_ref(&record);
+    assert_eq!(Bin::of(records).count(&record), 1, "it is found there");
+    let done = put_back(&record, &Bin::of(records));
+    assert_eq!((done.count, done.bytes), (1, 4096), "{done:?}");
+    assert_eq!(fs::read(&file).expect("read"), vec![7u8; 4096]);
+    assert_eq!(items_in_bin(&root), before, "the Recycle Bin agrees");
 }
 
 #[test]

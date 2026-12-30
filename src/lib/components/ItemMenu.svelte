@@ -3,8 +3,9 @@
   import { openRecycleBin } from "#lib/cleanup.ts";
   import { formatBytes } from "#lib/format.ts";
   import { addPersonal, setPersonal, themeOf, THEMES, type Theme } from "#lib/personal.ts";
-  import { menuPlace, openFolder, recycleEntry, REFUSALS, showInExplorer, type At, type Target } from "#lib/pick.ts";
+  import { canOpen, menuPlace, openFile, openFolder, recycleEntry, REFUSALS, showInExplorer, type At, type Target } from "#lib/pick.ts";
   import { joinPath, type ScanSummary } from "#lib/scan.ts";
+  import PutBackButton from "./PutBackButton.svelte";
 
   let {
     root,
@@ -31,7 +32,9 @@
   /** The person says that they looked through a personal thing. */
   let reviewed = $state(false);
   /** A line at the bottom of the window about what has just been done. */
-  let note = $state<{ text: string; bin: boolean } | null>(null);
+  let note = $state<{ text: string; at: number | null } | null>(null);
+  /** Whether it is a file to look at, so the program opens it. */
+  let opens = $state(false);
 
   let path = $derived(target ? joinPath(root, [...target.folders, target.name]) : "");
 
@@ -41,7 +44,7 @@
   /** Opens the menu for `of`, near `at`. */
   export async function open(of: Target, at: At) {
     choosing = false;
-    theme = await themeOf(of);
+    [theme, opens] = await Promise.all([themeOf(of), !of.is_folder && canOpen(of.name)]);
     target = of;
     await tick();
     // The end of a press closes any menu opened during it, so the menu waits for that end.
@@ -72,10 +75,20 @@
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
-  function say(text: string, bin = false) {
-    note = { text, bin };
+  /** `at` is the time of a clean-up that can be put back. */
+  function say(text: string, at: number | null = null) {
+    note = { text, at };
+    linger();
+  }
+
+  function linger() {
     clearTimeout(timer);
-    timer = setTimeout(() => (note = null), 8000);
+    timer = setTimeout(() => (note = null), 12_000);
+  }
+
+  async function show() {
+    menu?.hidePopover();
+    if (target && !(await openFile(target))) say("Windows не відкрила файл. Можливо, його вже немає.");
   }
 
   async function reveal() {
@@ -135,8 +148,8 @@
       return;
     }
     dialog?.close();
-    say(`У Кошику: ${going.name}, ${formatBytes(going.bytes)}.`, true);
-    onremoved(going, answer);
+    say(`У Кошику: ${going.name}, ${formatBytes(going.bytes)}.`, answer.at);
+    onremoved(going, answer.remaining);
   }
 </script>
 
@@ -147,6 +160,7 @@
 />
 
 <div bind:this={menu} popover="auto" role="menu" tabindex="-1" {onkeydown} style:left="{place.x}px" style:top="{place.y}px">
+  {#if opens}<button type="button" role="menuitem" onclick={show}>Відкрити файл</button>{/if}
   <button type="button" role="menuitem" onclick={reveal}>Показати в Провіднику</button>
   <button type="button" role="menuitem" onclick={copy}>Скопіювати шлях</button>
   {#if sortable && theme === null}
@@ -201,10 +215,13 @@
 
 <div class="note" role="status">
   {#if note}
-    <p class="card">
-      {note.text}
-      {#if note.bin}<button type="button" onclick={openRecycleBin}>Відкрити Кошик</button>{/if}
-    </p>
+    <div class="card">
+      <p>{note.text}</p>
+      {#if note.at !== null}
+        <PutBackButton at={note.at} onback={linger} />
+        <button type="button" class="btn" onclick={openRecycleBin}>Відкрити Кошик</button>
+      {/if}
+    </div>
   {/if}
 </div>
 
@@ -300,26 +317,23 @@
   .note {
     position: fixed;
     right: 32px;
-    bottom: 20px;
+    bottom: 100px; /* above the bar of marked things */
     max-width: 480px;
+  }
+
+  .note > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 12px 16px;
+    background: var(--control);
+    box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
   }
 
   .note p {
     margin: 0;
-    padding: 12px 16px;
-    background: var(--control);
-    box-shadow: 0 8px 28px rgb(0 0 0 / 35%);
+    width: 100%;
     overflow-wrap: anywhere;
-  }
-
-  .note button {
-    margin-left: 8px;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
   }
 </style>

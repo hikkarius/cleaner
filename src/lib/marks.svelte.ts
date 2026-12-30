@@ -6,6 +6,9 @@ import type { ScanSummary } from "./scan";
 /** One thing of a list that can be marked, as the Rust side names it. */
 export type Marked = { folders: string[]; name: string; is_folder: boolean; bytes: number };
 
+/** One thing of a list, with what decides whether it can be marked. */
+export type Markable = Marked & { refusal: Refusal | null; personal: unknown };
+
 export const pathOf = (thing: { folders: string[]; name: string }) => [...thing.folders, thing.name].join("\\");
 
 /** Why a thing can't be marked together with others; empty when it can. */
@@ -19,11 +22,31 @@ export class Marks {
   /** Whether the person marks things now, so the list shows its checkboxes. */
   on = $state(false);
   things = $state.raw<Marked[]>([]);
+  /** The thing pressed last, from which Shift marks. */
+  #last = "";
   bytes = $derived(this.things.reduce((sum, thing) => sum + thing.bytes, 0));
   #paths = $derived(new Set(this.things.map(pathOf)));
 
   has(thing: { folders: string[]; name: string }): boolean {
     return this.#paths.has(pathOf(thing));
+  }
+
+  /**
+   * Marks the thing, or takes its mark off. With `range` (Shift is held) the same happens to every thing of
+   * the shown `list` between it and the one pressed before.
+   */
+  press(thing: Markable, list: Markable[], range: boolean) {
+    const on = !this.has(thing);
+    const index = (path: string) => list.findIndex((other) => pathOf(other) === path);
+    const [from, to] = [range ? index(this.#last) : -1, index(pathOf(thing))].sort((a, b) => a - b);
+    const pressed = from < 0 ? [thing] : list.slice(from, to + 1);
+    for (const one of pressed) if (!whyNotMarked(one)) this.set(one, on);
+    this.#last = pathOf(thing);
+  }
+
+  /** Marks everything in `list` that can be marked. */
+  all(list: Markable[]) {
+    for (const thing of list) if (!whyNotMarked(thing)) this.set(thing, true);
   }
 
   set({ folders, name, is_folder, bytes }: Marked, on: boolean) {

@@ -1,14 +1,18 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { formatBytes } from "#lib/format.ts";
-  import { formatWhen, loadPast, things, times, type Past } from "#lib/history.ts";
+  import { formatWhen, loadInBin, loadPast, things, times, type Past } from "#lib/history.ts";
   import Icon from "./Icon.svelte";
+  import PutBackButton from "./PutBackButton.svelte";
 
   let past = $state<Past | null | undefined>(undefined);
+  /** How many things of each clean-up, by its time, are still in the Recycle Bin. */
+  let inBin = $state.raw(new Map<number, number>());
   const now = new Date();
 
   onMount(async () => {
     past = await loadPast();
+    inBin = await loadInBin();
   });
 </script>
 
@@ -20,7 +24,7 @@
   <p class="quiet">Тут буде видно, що й коли ти прибрав. Поки що нічого.</p>
 {:else}
   <p class="quiet">
-    Перенесено в Кошик: {formatBytes(past.bytes)} за {times(past.times)}. Поки Кошик не очищено, усе можна повернути звідти.
+    Перенесено в Кошик: {formatBytes(past.bytes)} за {times(past.times)}. Поки Кошик не очищено, прибране можна повернути.
   </p>
   <ul class="card">
     {#each past.records as record, i (i)}
@@ -41,6 +45,9 @@
             {/if}
           </ul>
         </details>
+        {#if inBin.has(record.at) && inBin.get(record.at) !== 0}
+          <div class="back"><PutBackButton at={record.at} /></div>
+        {/if}
       </li>
     {/each}
   </ul>
@@ -51,6 +58,23 @@
     list-style: none;
     margin: 0;
     padding: 6px 8px;
+  }
+
+  .card > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 8px;
+  }
+
+  details {
+    flex: 1;
+    min-width: min(100%, 400px);
+  }
+
+  .back {
+    max-width: 320px;
+    padding: 2px 4px;
   }
 
   .card > li + li {
