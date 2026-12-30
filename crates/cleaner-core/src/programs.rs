@@ -52,14 +52,15 @@ pub struct Program {
     /// Folder names from the scanned root down to the folder it lies in, and its folder's own name.
     pub folders: Vec<String>,
     pub name: String,
-    /// What its folder takes, without other programs inside it (Steam's games lie in Steam's folder).
+    /// What its folder takes, without other programs inside it (Steam's games lie in Steam's folder), and with
+    /// what Steam's users made for the game.
     pub bytes: u64,
     pub is_game: bool,
     /// Its number in Steam, for games from there.
     pub steam: Option<u32>,
     /// When it was last started, in seconds since 1970; `None` when nothing tells.
     pub started: Option<u64>,
-    /// It starts by itself with Windows, so the date says little.
+    /// It or a part of it starts by itself with Windows; `started` is then only a start by hand.
     pub with_windows: bool,
 }
 
@@ -119,6 +120,26 @@ pub fn find(tree: &FolderNode, base: &Place, known: &Known) -> Programs {
             inside[outer] += bytes;
         }
     }
+    // What Steam's users made for a game lies apart from it, still in Steam's folder.
+    for (program, folder, _, bytes) in &mut placed {
+        let workshop = program.steam.and_then(|id| {
+            let (steamapps, _) = folder.rsplit_once("\\common\\")?;
+            Some(format!("{steamapps}\\workshop\\content\\{id}"))
+        });
+        if let Some(workshop) = workshop
+            && let Some((_, found)) = descend(tree, base.below, &below_drive(&workshop))
+        {
+            if let Some(outer) = owner(&workshop, None) {
+                inside[outer] += found.bytes;
+            }
+            *bytes += found.bytes;
+        }
+    }
+    let by_itself: HashSet<usize> = known
+        .with_windows
+        .iter()
+        .filter_map(|file| owner(file, None))
+        .collect();
     let mut started: Vec<Option<u64>> = placed.iter().map(|(p, ..)| p.played).collect();
     let mut note = |at: usize, when: Option<u64>| {
         // Steam knows better than any hint.
@@ -128,20 +149,21 @@ pub fn find(tree: &FolderNode, base: &Place, known: &Known) -> Programs {
     };
     // Not the time a file was read: antivirus and updates read programs too.
     let hint = |file: &str| base.history.for_file(file, None).map(|opened| opened.at);
-    for (file, &at) in known.starts.iter().filter(|(file, _)| !is_installer(file)) {
+    // A file that starts with Windows says nothing of use, and hints count such starts too.
+    let by_hand = |file: &str| !is_installer(file) && !known.with_windows.contains(file);
+    for (file, &at) in known.starts.iter().filter(|(file, _)| by_hand(file)) {
         if let Some(program) = owner(file, None) {
             note(program, Some(at));
-            note(program, hint(file));
+            if !by_itself.contains(&program) {
+                note(program, hint(file));
+            }
         }
     }
     for (at, (program, ..)) in placed.iter().enumerate() {
-        note(at, program.file.as_deref().and_then(hint));
+        if !by_itself.contains(&at) {
+            note(at, program.file.as_deref().and_then(hint));
+        }
     }
-    let by_itself: HashSet<usize> = known
-        .with_windows
-        .iter()
-        .filter_map(|file| owner(file, None))
-        .collect();
 
     let mut list: Vec<Program> = placed
         .into_iter()
@@ -219,6 +241,8 @@ fn folder_of(location: Option<&str>, icon: Option<&str>) -> Option<String> {
                 name.contains('.') && name.chars().all(|c| c == '.' || c.is_ascii_digit());
             is_version || ["bin", "app", "x64", "win64", "resources"].contains(&name)
         };
+        // Such as `…\obs-studio\bin\64bit\obs64.exe`.
+        folder = folder.strip_suffix("\\64bit").unwrap_or(folder);
         if let Some((outer, name)) = folder.rsplit_once('\\')
             && is_part(name)
             && !is_shared(outer)
@@ -639,6 +663,57 @@ mod tests {
     }
 
     #[test]
+    fn what_steam_users_made_for_a_game_counts_to_the_game() {
+        let tree = tree_of(&[
+            r"Steam\steam.exe",
+            r"Steam\steamapps\common\Game\1.vpk",
+            r"Steam\steamapps\workshop\content\570\7\map.vpk",
+            r"Steam\steamapps\workshop\content\570\8\map.vpk",
+            r"Steam\steamapps\workshop\content\999\9\map.vpk",
+        ]);
+        let game = Installed {
+            steam: Some(570),
+            ..program("Game", r"C:\Steam\steamapps\common\Game")
+        };
+        let known = Known {
+            installed: vec![game, program("Steam", r"C:\Steam")],
+            ..Known::default()
+        };
+        let programs = found(&tree, &known).list;
+        let sizes: Vec<_> = programs
+            .iter()
+            .map(|p| (p.title.as_str(), p.bytes))
+            .collect();
+        assert_eq!(sizes, [("Game", 3), ("Steam", 2)]);
+    }
+
+    #[test]
+    fn only_a_start_by_hand_counts_for_a_program_that_starts_with_windows() {
+        let tree = tree_of(&[r"Tools\Vpn\vpn.exe", r"Tools\Chat\chat.exe"]);
+        let known = Known {
+            installed: vec![
+                program("Vpn", r"C:\Tools\Vpn"),
+                program("Chat", r"C:\Tools\Chat"),
+            ],
+            starts: HashMap::from([
+                (r"c:\tools\vpn\vpn.exe".to_owned(), 100),
+                (r"c:\tools\vpn\service.exe".to_owned(), 900),
+                (r"c:\tools\chat\chat.exe".to_owned(), 900),
+            ]),
+            with_windows: HashSet::from([
+                r"c:\tools\vpn\service.exe".to_owned(),
+                r"c:\tools\chat\chat.exe".to_owned(),
+            ]),
+        };
+        let programs = found(&tree, &known).list;
+        let told: Vec<_> = programs
+            .iter()
+            .map(|p| (p.title.as_str(), p.started, p.with_windows))
+            .collect();
+        assert_eq!(told, [("Chat", None, true), ("Vpn", Some(100), true)]);
+    }
+
+    #[test]
     fn the_newest_start_of_its_own_files_counts() {
         let tree = tree_of(&[
             r"Tools\App\app.exe",
@@ -701,6 +776,16 @@ mod tests {
             (
                 None,
                 Some(r"C:\Tools\App\26.1.0\setup.exe"),
+                Some(r"c:\tools\app".to_owned()),
+            ),
+            (
+                None,
+                Some(r"C:\Tools\Studio\bin\64bit\studio64.exe,0"),
+                Some(r"c:\tools\studio".to_owned()),
+            ),
+            (
+                None,
+                Some(r"C:\Tools\App\x64\app.exe"),
                 Some(r"c:\tools\app".to_owned()),
             ),
             (None, None, None),
