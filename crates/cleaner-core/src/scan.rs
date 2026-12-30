@@ -8,10 +8,11 @@
 
 use crate::categories::{Category, CategoryTotal};
 use crate::classify::{Class, classify};
+use crate::guess::guess;
 use crate::in_use::InUse;
 use crate::opened::{History, Opened};
 use crate::personal::Personal;
-use crate::pick::{Refusal, around, marked, refusal};
+use crate::pick::{Refusal, around, is_untouchable, marked, refusal};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -456,7 +457,7 @@ pub fn list_entries(folder: &FolderNode, at: &Place, limit: usize) -> Listing {
                 Item::File(_) => None,
             };
             let refusal = refusal(at, &path, class, contents);
-            let class = marked(class, refusal);
+            let class = guess(marked(class, refusal), &path, contents, Some(folder));
             path.pop();
             let full = at.full_path(&[], name);
             match item {
@@ -521,6 +522,48 @@ pub fn note_personal(files: &mut [FileHit], base: &Place, personal: &Personal) {
     }
 }
 
+/// Files smaller than this are not worth the person's time in the short list.
+const WORTH_SHOWING: u64 = 1024 * 1024 * 1024;
+
+/// The biggest files of the short list, and what it leaves out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Biggest {
+    pub files: Vec<FileHit>,
+    /// Big files that are not the person's to clean: Windows, programs, games.
+    pub untouchable_count: u64,
+    pub untouchable_bytes: u64,
+}
+
+/// The `limit` biggest files of at least 1 GB that are the person's to clean; `base` and `only` as in
+/// [`largest_files`].
+pub fn worth_a_look(
+    tree: &FolderNode,
+    base: &Place,
+    limit: usize,
+    only: Option<Category>,
+) -> Biggest {
+    short_list(tree, base, limit, only, WORTH_SHOWING)
+}
+
+fn short_list(
+    tree: &FolderNode,
+    base: &Place,
+    limit: usize,
+    only: Option<Category>,
+    from: u64,
+) -> Biggest {
+    let all = biggest_from(tree, base, usize::MAX, only, "", from);
+    let (untouchable, mut files): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|file| is_untouchable(file.class, file.refusal));
+    files.truncate(limit);
+    Biggest {
+        files,
+        untouchable_count: untouchable.len() as u64,
+        untouchable_bytes: untouchable.iter().map(|file| file.bytes).sum(),
+    }
+}
+
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
 /// When several files of the same size fall exactly at the limit, which of them make it is not fixed.
 /// `base` says where the tree lies, for telling what each file is and when it was opened. With
@@ -531,6 +574,18 @@ pub fn largest_files(
     limit: usize,
     only: Option<Category>,
     named: &str,
+) -> Vec<FileHit> {
+    biggest_from(tree, base, limit, only, named, 0)
+}
+
+/// [`largest_files`] of at least `from` bytes.
+fn biggest_from(
+    tree: &FolderNode,
+    base: &Place,
+    limit: usize,
+    only: Option<Category>,
+    named: &str,
+    from: u64,
 ) -> Vec<FileHit> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
@@ -561,7 +616,8 @@ pub fn largest_files(
         };
         for file in &folder.files {
             let smallest = best.peek().map(|Reverse((bytes, ..))| *bytes);
-            if (best.len() < limit || smallest.is_some_and(|b| file.bytes > b))
+            if file.bytes >= from
+                && (best.len() < limit || smallest.is_some_and(|b| file.bytes > b))
                 && (words.is_empty() || has_words(&file.name))
                 && wanted(&file.name)
             {
@@ -577,7 +633,7 @@ pub fn largest_files(
                 }
             }
         }
-        for sub in &folder.folders {
+        for sub in folder.folders.iter().filter(|sub| sub.bytes >= from) {
             let mut sub_path = path.clone();
             sub_path.push(sub.name.clone());
             stack.push((sub, sub_path));
@@ -595,7 +651,12 @@ pub fn largest_files(
             };
             let refusal = refusal(&at, &path, class, None);
             FileHit {
-                class: marked(class, refusal),
+                class: guess(
+                    marked(class, refusal),
+                    &path,
+                    None,
+                    find_folder(tree, &folders),
+                ),
                 refusal,
                 personal: false,
                 opened: base
@@ -935,6 +996,36 @@ pub(crate) mod tests {
         assert_eq!(hits[0].name, "c.txt");
         let none = largest_files(&tree, &nowhere(&history), 5, Some(Category::Games), "");
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn the_short_list_leaves_out_what_is_not_the_persons_to_clean() {
+        let mut tree = tree_of(&[
+            r"C:\pagefile.sys",
+            r"C:\Users\a\Videos\film.mp4",
+            r"C:\Users\a\Videos\small.mp4",
+            r"C:\Users\a\OneDrive\cloud.mp4",
+            r"C:\XboxGames\Forza\data.pak",
+        ]);
+        /// Makes every file but the small one bigger, and the folders with them.
+        fn grow(folder: &mut FolderNode) {
+            for file in folder.files.iter_mut().filter(|f| f.name != "small.mp4") {
+                file.bytes = 5;
+            }
+            folder.folders.iter_mut().for_each(grow);
+            folder.bytes = folder.files.iter().map(|f| f.bytes).sum::<u64>()
+                + folder.folders.iter().map(|f| f.bytes).sum::<u64>();
+        }
+        grow(&mut tree);
+        let history = History::default();
+        let at = inside(&[], &history);
+        let short = short_list(&tree, &at, 10, None, 5);
+        let names: Vec<&str> = short.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["cloud.mp4", "film.mp4"]);
+        assert_eq!((short.untouchable_count, short.untouchable_bytes), (2, 10));
+        assert_eq!(short_list(&tree, &at, 1, None, 5).files.len(), 1);
+        assert_eq!(largest_files(&tree, &at, 10, None, "").len(), 5);
+        assert_eq!(worth_a_look(&tree, &at, 10, None), Biggest::default());
     }
 
     #[test]

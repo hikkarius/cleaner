@@ -17,7 +17,7 @@ export function whyNotMarked(thing: { refusal: Refusal | null; personal: unknown
   return thing.personal ? "Це особисте: переглянь і прибирай по одному, через кнопку з трьома крапками." : "";
 }
 
-/** The things marked in one list. They stay marked while the list is filtered or another screen is open. */
+/** The things marked in one list. They stay marked while the list is filtered. */
 export class Marks {
   /** Whether the person marks things now, so the list shows its checkboxes. */
   on = $state(false);

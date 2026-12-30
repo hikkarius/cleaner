@@ -23,8 +23,8 @@ use cleaner_core::personal::{self, Choices, Personal, Theme};
 use cleaner_core::pick::{Picked, around, recycle_picked, recycle_several, refusal};
 use cleaner_core::put_back::{Bin, PutBack, put_back as put_back_from};
 use cleaner_core::scan::{
-    FileHit, FolderNode, Listing, Place, ScanError, ScanMethod, ScanProgress, ScanSummary,
-    find_folder, largest_files, list_entries, note_personal,
+    Biggest, FolderNode, Listing, Place, ScanError, ScanMethod, ScanProgress, ScanSummary,
+    find_folder, largest_files, list_entries, note_personal, worth_a_look,
 };
 use cleaner_core::stale;
 use std::path::{Path, PathBuf};
@@ -354,22 +354,31 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 }
 
 /// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
-/// `only` keeps to one group of the overview, `named` to names with these words. Errors: `no_scan`, `failed`.
+/// `only` keeps to one group of the overview, `named` to names with these words. Without `all` and `named`
+/// only those worth a look: at least 1 GB and the person's to clean. Errors: `no_scan`, `failed`.
 #[tauri::command]
 async fn biggest_files(
     app: AppHandle,
     scans: State<'_, Scans>,
     only: Option<Category>,
     named: String,
-) -> Result<Vec<FileHit>, String> {
+    all: bool,
+) -> Result<Biggest, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
         let personal = last.personal(&app).ok_or("failed")?;
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
-        let mut files = largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named);
-        note_personal(&mut files, &at, &personal);
-        Ok(files)
+        let mut biggest = if all || !named.trim().is_empty() {
+            Biggest {
+                files: largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named),
+                ..Biggest::default()
+            }
+        } else {
+            worth_a_look(&tree, &at, LARGEST_FILES_LIMIT, only)
+        };
+        note_personal(&mut biggest.files, &at, &personal);
+        Ok(biggest)
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -714,7 +723,7 @@ async fn find_duplicates(app: AppHandle, scans: State<'_, Scans>) -> Result<Foun
             SameSize::of(&tree, &last.place(&last.base))
         };
         let mut found = duplicates::find(files, &search).ok_or("stopped")?;
-        found.note_personal(&personal);
+        duplicates::note_personal(&mut found.groups, &personal);
         let mut twins = last.twins.lock().map_err(|_| "failed")?;
         *twins = Arc::new(found.groups.clone());
         Ok(found)
@@ -759,7 +768,10 @@ async fn recycle_duplicates(
     let last = last_scan(&scans)?;
     scans.stop_cleanup.store(false, Ordering::SeqCst);
     let moved = tauri::async_runtime::spawn_blocking(move || {
-        let twins = Arc::clone(&*last.twins.lock().map_err(|_| "failed")?);
+        let personal = last.personal(&app).ok_or("failed")?;
+        let mut twins = last.twins.lock().map_err(|_| "failed")?.to_vec();
+        // The person may have made more folders personal since the search.
+        duplicates::note_personal(&mut twins, &personal);
         let checks = Checks {
             on_fixed_drive: &is_fixed,
             profile: last.profile.as_deref(),

@@ -159,6 +159,10 @@
   }
 
   function show(wanted: View) {
+    if (wanted !== view) {
+      marks.files.turn(false);
+      marks.old.turn(false);
+    }
     category = null;
     view = wanted;
   }

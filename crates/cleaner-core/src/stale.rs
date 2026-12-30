@@ -6,6 +6,7 @@
 //! which have a screen of their own. Nothing here is a suggestion to delete.
 
 use crate::classify::{Kind, classify};
+use crate::guess::guess;
 use crate::opened::Opened;
 use crate::personal::{Personal, Theme};
 use crate::pick::{Refusal, part_of, refusal};
@@ -170,7 +171,7 @@ impl Search<'_> {
             file_count: folder.map_or(1, |f| f.file_count),
             modified: dates.modified,
             opened: dates.opened,
-            what: class.what,
+            what: guess(class, &below, folder, None).what,
             personal: self.personal.theme_of(&path, folder.is_some()),
             refusal,
         });

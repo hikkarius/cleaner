@@ -53,6 +53,9 @@ export type FileHit = {
   personal: boolean;
 };
 
+/** The biggest files, and the big ones left out because they are not the person's to clean. */
+export type Biggest = { files: FileHit[]; untouchable_count: number; untouchable_bytes: number };
+
 /** What the Rust core reports when a scan does not finish. */
 export type ScanFailure = "busy" | "not_a_folder" | "cancelled" | "failed";
 
@@ -95,12 +98,15 @@ export async function loadEntries(path: string[]): Promise<Listing | null> {
   }
 }
 
-/** The biggest files anywhere in the last scan, or of one group, or with these words in the name; empty if there is none. */
-export async function loadBiggestFiles(only: Category | null, named: string): Promise<FileHit[]> {
+/**
+ * The biggest files anywhere in the last scan, or of one group, or with these words in the name; empty if there
+ * is none. Without `all` and words, only those worth a look: at least 1 GB and the person's to clean.
+ */
+export async function loadBiggestFiles(only: Category | null, named: string, all: boolean): Promise<Biggest> {
   try {
-    return await invoke<FileHit[]>("biggest_files", { only, named });
+    return await invoke<Biggest>("biggest_files", { only, named, all });
   } catch {
-    return [];
+    return { files: [], untouchable_count: 0, untouchable_bytes: 0 };
   }
 }
 

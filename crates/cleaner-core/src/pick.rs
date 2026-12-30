@@ -81,7 +81,19 @@ pub fn refusal(
 /// The mark a thing shows on its row: what belongs to a program or a code project says so, whatever its
 /// extension is.
 pub(crate) fn marked(class: Class, refusal: Option<Refusal>) -> Class {
+    let own = matches!(
+        class.kind,
+        Kind::Video | Kind::Music | Kind::Pictures | Kind::Documents
+    );
     let what = match refusal {
+        // A film among a program's files may well be the person's: telling them to uninstall is wrong.
+        Some(Refusal::Program | Refusal::Project) if own => {
+            return Class {
+                safety: Safety::Review,
+                what: "Лежить у папці програми чи проєкту. Якщо це твоє й зайве, видали його там або через Провідник.",
+                ..class
+            };
+        }
         Some(Refusal::Program) => {
             "Частина програми на цьому комп'ютері. Видаляй її через Параметри → Програми."
         }
@@ -92,6 +104,16 @@ pub(crate) fn marked(class: Class, refusal: Option<Refusal>) -> Class {
         safety: Safety::Keep,
         what,
         ..class
+    }
+}
+
+/// Whether a thing with this mark and refusal is not the person's to clean at all, so the lists hide it
+/// until asked: Windows, programs and their data, games, other people's files.
+pub(crate) fn is_untouchable(class: Class, refusal: Option<Refusal>) -> bool {
+    match refusal {
+        None | Some(Refusal::Cloud) => false,
+        Some(Refusal::Program | Refusal::Project) => class.safety == Safety::Keep,
+        Some(_) => true,
     }
 }
 
@@ -217,7 +239,7 @@ fn holds(folder: &FolderNode, below: &mut Vec<String>, at: &Place) -> Option<Ref
 
 /// Whether the files straight in `folder` are those of a program: one to start, with its libraries or
 /// its own remover next to it.
-fn looks_like_program(folder: &FolderNode) -> bool {
+pub(crate) fn looks_like_program(folder: &FolderNode) -> bool {
     let ends = |name: &str, end: &str| {
         name.len() > end.len()
             && name

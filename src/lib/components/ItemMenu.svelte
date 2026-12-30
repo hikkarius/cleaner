@@ -29,6 +29,8 @@
   let theme = $state<Theme | null>(null);
   /** Whether the menu shows the themes to choose from. */
   let choosing = $state(false);
+  /** Windows showed the personal thing to the person, so they may say that they looked through it. */
+  let seen = $state(false);
   /** The person says that they looked through a personal thing. */
   let reviewed = $state(false);
   /** A line at the bottom of the window about what has just been done. */
@@ -110,7 +112,9 @@
   let sortable = $derived(target?.is_folder && (target.refusal === null || target.refusal === "cloud"));
 
   async function look() {
-    if (target && !(await (target.is_folder ? openFolder(target) : showInExplorer(target)))) say("Windows не відкрила Провідник.");
+    if (!target) return;
+    seen = await (opens ? openFile(target) : target.is_folder ? openFolder(target) : showInExplorer(target));
+    failure = seen ? "" : "Windows це не відкрила. Можливо, його вже немає: проскануй знову.";
   }
 
   async function add() {
@@ -133,6 +137,7 @@
   function ask() {
     menu?.hidePopover();
     failure = "";
+    seen = false;
     reviewed = false;
     dialog?.showModal();
   }
@@ -196,9 +201,9 @@
     </p>
     {#if theme}
       <div class="personal">
-        <p><strong>Це особисте: {THEMES[theme].label}.</strong> Переглянь, що там, перш ніж прибирати.</p>
-        <button type="button" class="btn" onclick={look}>{target.is_folder ? "Відкрити папку" : "Показати в Провіднику"}</button>
-        <label><input type="checkbox" bind:checked={reviewed} />Я переглянув, воно мені не потрібне</label>
+        <p><strong>Це особисте: {THEMES[theme].label}.</strong> Спершу відкрий і переглянь, тоді можна буде прибрати.</p>
+        <button type="button" class="btn" onclick={look}>{target.is_folder ? "Відкрити папку" : opens ? "Відкрити файл" : "Показати в Провіднику"}</button>
+        <label class={{ waits: !seen }}><input type="checkbox" disabled={!seen} bind:checked={reviewed} />Я переглянув, воно мені не потрібне</label>
       </div>
     {/if}
     <p role="status" class="failure">{failure}</p>
@@ -285,6 +290,11 @@
     padding: 12px 14px;
     border: 1px solid var(--warn);
     border-radius: 10px;
+  }
+
+  .personal .waits {
+    color: var(--muted);
+    cursor: default;
   }
 
   .personal label {
