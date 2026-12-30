@@ -434,6 +434,8 @@ pub enum Why {
     NotAllowed,
     /// No other copy of the file would stay.
     LastCopy,
+    /// It is personal, so it goes only by itself, after the person has looked through it.
+    Personal,
 }
 
 impl Why {
@@ -447,6 +449,7 @@ impl Why {
             Why::Link => "link",
             Why::NotAllowed => "not_allowed",
             Why::LastCopy => "last_copy",
+            Why::Personal => "personal",
         }
     }
 }
@@ -455,7 +458,7 @@ impl Why {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Left {
     pub path: String,
-    /// Its group on the "can be cleaned" screen; none for a copy of a file.
+    /// Its group on the "can be cleaned" screen; none for a copy of a file or a thing picked by hand.
     pub group: Option<Group>,
     pub bytes: u64,
     pub why: Why,

@@ -20,10 +20,10 @@ use cleaner_core::in_use::InUse;
 use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
 use cleaner_core::personal::{self, Choices, Personal, Theme};
-use cleaner_core::pick::{Picked, around, recycle_picked, refusal};
+use cleaner_core::pick::{Picked, around, recycle_picked, recycle_several, refusal};
 use cleaner_core::scan::{
     FileHit, FolderNode, Listing, Place, ScanError, ScanMethod, ScanProgress, ScanSummary,
-    find_folder, largest_files, list_entries,
+    find_folder, largest_files, list_entries, note_personal,
 };
 use cleaner_core::stale;
 use std::path::{Path, PathBuf};
@@ -107,16 +107,21 @@ impl LastScan {
     fn find(&self, folders: &[String], name: &str) -> Option<Picked> {
         let tree = self.tree.read().ok()?;
         let parent = find_folder(&tree, folders)?;
-        let is_folder = parent.folders.iter().any(|f| f.name == name);
-        if !is_folder && !parent.files.iter().any(|f| f.name == name) {
-            return None;
-        }
-        let mut path = self.drive.clone();
-        for part in self.below(folders, name) {
-            path.push('\\');
-            path.push_str(&part);
-        }
-        Some(Picked { path, is_folder })
+        let folder = parent.folders.iter().find(|f| f.name == name);
+        let bytes = match folder {
+            Some(folder) => folder.bytes,
+            None => parent.files.iter().find(|f| f.name == name)?.bytes,
+        };
+        Some(Picked {
+            path: self.path(folders, name),
+            is_folder: folder.is_some(),
+            bytes,
+        })
+    }
+
+    /// The full Windows path of `name` in the folder at `folders` below the scanned root.
+    fn path(&self, folders: &[String], name: &str) -> String {
+        format!("{}\\{}", self.drive, self.below(folders, name).join("\\"))
     }
 
     /// The names from the drive down to `name`.
@@ -351,15 +356,19 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 /// `only` keeps to one group of the overview, `named` to names with these words. Errors: `no_scan`, `failed`.
 #[tauri::command]
 async fn biggest_files(
+    app: AppHandle,
     scans: State<'_, Scans>,
     only: Option<Category>,
     named: String,
 ) -> Result<Vec<FileHit>, String> {
     let last = last_scan(&scans)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let personal = last.personal(&app).ok_or("failed")?;
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
-        Ok(largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named))
+        let mut files = largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named);
+        note_personal(&mut files, &at, &personal);
+        Ok(files)
     })
     .await
     .map_err(|_| "failed".to_owned())?
@@ -719,9 +728,9 @@ fn cancel_duplicates(scans: State<'_, Scans>) {
     }
 }
 
-/// What came of moving copies, and what the scanned folder holds after it.
+/// What came of moving several things, and what the scanned folder holds after it.
 #[derive(serde::Serialize)]
-struct CopiesMoved {
+struct SeveralMoved {
     outcome: Outcome,
     remaining: Remaining,
 }
@@ -734,7 +743,7 @@ async fn recycle_duplicates(
     app: AppHandle,
     scans: State<'_, Scans>,
     paths: Vec<String>,
-) -> Result<CopiesMoved, String> {
+) -> Result<SeveralMoved, String> {
     if !runs_as_signed_in_person() {
         return Err("other_user".into());
     }
@@ -766,7 +775,92 @@ async fn recycle_duplicates(
         }
         last.forget_personal();
         remember(&app, std::mem::take(&mut outcome.gone));
-        Ok(CopiesMoved {
+        Ok(SeveralMoved {
+            outcome,
+            remaining: Remaining::of(&tree, &last.base),
+        })
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?;
+    // The plan on screen may hold what has just gone; the window asks for a new one.
+    if let Ok(mut plan) = scans.plan.lock() {
+        *plan = None;
+    }
+    moved.map_err(str::to_owned)
+}
+
+/// One thing of the last scan, as the window names it.
+#[derive(serde::Deserialize)]
+struct Thing {
+    /// Folder names from the scanned root down to its folder.
+    folders: Vec<String>,
+    name: String,
+}
+
+/// Sends several things of the last scan, marked by hand, to the Recycle Bin. The rules and the disk are
+/// asked again for each; something personal stays, as it goes only through `recycle_entry`. Sends
+/// `cleanup-progress` events, and `cancel_cleanup` stops it. Errors: `no_scan`, `other_user`, `failed`.
+#[tauri::command]
+async fn recycle_marked(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    things: Vec<Thing>,
+) -> Result<SeveralMoved, String> {
+    if !runs_as_signed_in_person() {
+        return Err("other_user".into());
+    }
+    let last = last_scan(&scans)?;
+    scans.stop_cleanup.store(false, Ordering::SeqCst);
+    let moved = tauri::async_runtime::spawn_blocking(move || {
+        let personal = last.personal(&app).ok_or("failed")?;
+        let find = |thing: &Thing| last.find(&thing.folders, &thing.name);
+        // What the scan has no more is named too, and stays as changed.
+        let missing = |thing: &Thing| Picked {
+            path: last.path(&thing.folders, &thing.name),
+            is_folder: false,
+            bytes: 0,
+        };
+        let named = things
+            .iter()
+            .map(|thing| find(thing).unwrap_or_else(|| missing(thing)));
+        let picked: Vec<Picked> = named.collect();
+        let checks = Checks {
+            on_fixed_drive: &is_fixed,
+            profile: last.profile.as_deref(),
+        };
+        let total = picked.len();
+        let mut outcome = recycle_several(
+            &picked,
+            last.began,
+            &checks,
+            |index| {
+                let (thing, picked) = (&things[index], &picked[index]);
+                if find(thing).is_none() {
+                    Err(Why::Changed)
+                } else if !last.may_go(&thing.folders, &thing.name) {
+                    Err(Why::NotAllowed)
+                } else if personal.theme_of(&picked.path, picked.is_folder).is_some() {
+                    Err(Why::Personal)
+                } else {
+                    Ok(())
+                }
+            },
+            send_to_recycle_bin,
+            |done| {
+                // The window may be closing; a lost progress event does no harm.
+                let _ = app.emit("cleanup-progress", CleanupProgress { done, total });
+                !app.state::<Scans>().stop_cleanup.load(Ordering::SeqCst)
+            },
+        );
+        let mut tree = last.tree.write().map_err(|_| "failed")?;
+        for (thing, picked) in things.iter().zip(&picked) {
+            if outcome.gone.iter().any(|g| g.path == picked.path) {
+                tree.remove(&thing.folders, &thing.name);
+            }
+        }
+        last.forget_personal();
+        remember(&app, std::mem::take(&mut outcome.gone));
+        Ok(SeveralMoved {
             outcome,
             remaining: Remaining::of(&tree, &last.base),
         })
@@ -1091,6 +1185,7 @@ pub fn run() {
             cancel_cleanup,
             open_recycle_bin,
             recycle_entry,
+            recycle_marked,
             show_in_explorer,
             open_folder,
             old_things,

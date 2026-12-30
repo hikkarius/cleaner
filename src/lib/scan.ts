@@ -49,6 +49,8 @@ export type FileHit = {
   opened: Opened | null;
   /** Why it can't be sent to the Recycle Bin by hand; null when it can. */
   refusal: Refusal | null;
+  /** In a personal folder, so it is never marked together with others. */
+  personal: boolean;
 };
 
 /** What the Rust core reports when a scan does not finish. */

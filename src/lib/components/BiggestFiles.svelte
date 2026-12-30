@@ -1,9 +1,13 @@
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
   import { CATEGORIES, type Category } from "#lib/categories.ts";
   import { formatBytes } from "#lib/format.ts";
   import { joinPath, loadBiggestFiles, type FileHit } from "#lib/scan.ts";
   import { openedLine } from "#lib/opened.ts";
   import type { At, Target } from "#lib/pick.ts";
+  import { whyNotMarked, type Marks } from "#lib/marks.svelte.ts";
+  import MarkBox from "./MarkBox.svelte";
+  import MarkedBar from "./MarkedBar.svelte";
   import MoreButton from "./MoreButton.svelte";
   import SafetyMark from "./SafetyMark.svelte";
 
@@ -14,6 +18,9 @@
     onopen,
     removed,
     onmenu,
+    marks,
+    onmoved,
+    working = $bindable(),
   }: {
     root: string;
     /** The groups that have files, biggest first. */
@@ -24,6 +31,11 @@
     /** Goes up when something left the scan, so the list is read again. */
     removed: number;
     onmenu: (target: Target, at: At) => void;
+    marks: Marks;
+    /** Marked things went to the Recycle Bin, as `MarkedBar` tells it. */
+    onmoved: ComponentProps<typeof MarkedBar>["onmoved"];
+    /** Things are moving to the Recycle Bin now, so the list must wait. */
+    working: boolean;
   } = $props();
 
   let files = $state<FileHit[] | null>(null);
@@ -32,6 +44,12 @@
   function menu(file: FileHit, at: At) {
     const { folders, name, bytes, refusal } = file;
     onmenu({ folders, name, is_folder: false, bytes, refusal, what: file.class.what }, at);
+  }
+
+  /** While things are marked, the whole row marks; otherwise it opens the folder. */
+  function press(file: FileHit) {
+    if (!marks.on) onopen(file.folders);
+    else if (!whyNotMarked(file)) marks.set({ ...file, is_folder: false }, !marks.has(file));
   }
 
   let named = $state("");
@@ -50,8 +68,8 @@
   });
 </script>
 
-<input type="search" bind:value={named} placeholder="Пошук за назвою файлу" aria-label="Пошук за назвою файлу" />
-<div class="filter" role="group" aria-label="Що показати">
+<input type="search" disabled={working} bind:value={named} placeholder="Пошук за назвою файлу" aria-label="Пошук за назвою файлу" />
+<div class="filter" inert={working} role="group" aria-label="Що показати">
   <button type="button" aria-pressed={category === null} onclick={() => (category = null)}>Усе</button>
   {#each categories as item (item)}
     <button type="button" aria-pressed={category === item} onclick={() => (category = item)}>{CATEGORIES[item].label}</button>
@@ -63,7 +81,7 @@
 {:else if files.length === 0}
   <p class="quiet">{named.trim() ? "Файлів із такою назвою немає." : "Файлів не знайдено."}</p>
 {:else}
-  <ol class="rows card">
+  <ol class="rows card" inert={working}>
     {#each files as file, i (i)}
       <li
         oncontextmenu={(event) => {
@@ -71,11 +89,12 @@
           menu(file, { x: event.clientX, y: event.clientY });
         }}
       >
-        <button type="button" class="row" onclick={() => onopen(file.folders)} title="Відкрити папку цього файлу">
+        {#if marks.on}<MarkBox {marks} thing={{ ...file, is_folder: false }} />{/if}
+        <button type="button" class="row" onclick={() => press(file)} title={marks.on ? whyNotMarked(file) || "Позначити" : "Відкрити папку цього файлу"}>
           <span class="text">
             <span class="name">{file.name}</span>
             <span class="where">{joinPath(root, file.folders)}{openedLine(file.opened, file.modified, now) ? ` · ${openedLine(file.opened, file.modified, now)}` : ""}</span>
-            <span class="where">{file.class.what}</span>
+            <span class="where">{file.personal ? "Особисте · " : ""}{file.class.what}</span>
           </span>
           <span class="end">
             <SafetyMark of={file.class} />
@@ -87,6 +106,7 @@
     {/each}
   </ol>
 {/if}
+<MarkedBar {root} {marks} {onmoved} bind:working />
 
 <style>
   input {

@@ -133,3 +133,44 @@ test("what grew since an earlier scan is on the first screen and opens", async (
   await expect(window.getByRole("heading", { name: "Карта диска" })).toBeVisible();
   expect((await callsOf(window, "folder_entries")).at(-1)?.[1]).toEqual({ path: ["Users", "a", "Videos"] });
 });
+
+test("several files are marked and go together only after a yes", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  const box = (name: string) => window.getByRole("checkbox", { name: `Позначити: ${name}` });
+  await expect(window.getByRole("checkbox")).toHaveCount(0);
+  await window.getByRole("button", { name: "Вибрати кілька" }).click();
+  await expect(box("Урок 1.mp4")).toBeDisabled(); // personal
+  await expect(box("pak01_dir.vpk")).toBeDisabled(); // a game
+  await box("Стрім.mp4").check();
+  await window.getByRole("searchbox").fill("запис");
+  await window.getByRole("button", { name: /^Запис екрана/ }).click(); // the row marks too
+  await expect(box("Запис екрана.mkv")).toBeChecked();
+  await expect(window.getByText("Вибрано: 2 файли, 13 ГБ")).toBeVisible();
+
+  await window.getByRole("button", { name: "Прибрати…" }).click();
+  const dialog = window.getByRole("dialog");
+  await expect(dialog.getByRole("listitem")).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Скасувати" }).click();
+  expect(await callsOf(window, "recycle_marked")).toEqual([]);
+
+  await window.getByRole("button", { name: "Прибрати…" }).click();
+  await dialog.getByRole("button", { name: "Перемістити в Кошик" }).click();
+  await expect(window.getByText("У Кошику: 2 речі, 13 ГБ")).toBeVisible();
+  expect((await callsOf(window, "recycle_marked"))[0][1]).toEqual({
+    things: [
+      { folders: ["Users", "a", "Videos"], name: "Стрім.mp4" },
+      { folders: ["Users", "a", "Downloads"], name: "Запис екрана.mkv" },
+    ],
+  });
+  await expect(window.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("old things are marked too, and personal ones are not", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Давно не відкривав" }).click();
+  await window.getByRole("button", { name: "Вибрати кілька" }).click();
+  await expect(window.getByRole("checkbox", { name: "Позначити: Весілля 2023.mp4" })).toBeDisabled();
+  await window.getByRole("checkbox", { name: "Позначити: film.mkv" }).check();
+  await expect(window.getByText("Вибрано: 1 файл, 2 ГБ")).toBeVisible();
+  await window.getByRole("button", { name: "Закінчити вибір" }).click();
+  await expect(window.getByText("Вибрано:")).toBeHidden();
+});

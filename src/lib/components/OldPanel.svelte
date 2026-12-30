@@ -4,22 +4,35 @@
 </script>
 
 <script lang="ts">
+  import type { ComponentProps } from "svelte";
   import { count, formatBytes } from "#lib/format.ts";
   import { placeLine } from "#lib/personal.ts";
   import { openFolder, showInExplorer, type At, type Target } from "#lib/pick.ts";
   import { AGES, basisLine, loadOld, touchedLine, type Old, type OldThings } from "#lib/stale.ts";
   import Icon from "./Icon.svelte";
+  import type { Marks } from "#lib/marks.svelte.ts";
+  import MarkBox from "./MarkBox.svelte";
+  import MarkSwitch from "./MarkSwitch.svelte";
+  import MarkedBar from "./MarkedBar.svelte";
   import MoreButton from "./MoreButton.svelte";
 
   let {
     root,
     changed,
     onmenu,
+    marks,
+    onmoved,
+    working = $bindable(),
   }: {
     root: string;
     /** Goes up when something left the scan, so the list is read again. */
     changed: number;
     onmenu: (target: Target, at: At) => void;
+    marks: Marks;
+    /** Marked things went to the Recycle Bin, as `MarkedBar` tells it. */
+    onmoved: ComponentProps<typeof MarkedBar>["onmoved"];
+    /** Things are moving to the Recycle Bin now, so the list must wait. */
+    working: boolean;
   } = $props();
 
   let days = $state(chosen);
@@ -60,10 +73,13 @@
       .join(" · ");
 </script>
 
-<div class="switch" role="group" aria-label="Скільки не відкривав">
-  {#each AGES as age (age.days)}
-    <button type="button" aria-pressed={days === age.days} onclick={() => choose(age.days)}>{age.label}</button>
-  {/each}
+<div class="tools">
+  <div class="switch" inert={working} role="group" aria-label="Скільки не відкривав">
+    {#each AGES as age (age.days)}
+      <button type="button" aria-pressed={days === age.days} onclick={() => choose(age.days)}>{age.label}</button>
+    {/each}
+  </div>
+  <MarkSwitch {marks} disabled={working} />
 </div>
 
 {#if found === undefined}
@@ -76,7 +92,7 @@
   {#if found.things.length === 0}
     <p>Такого, що так довго не чіпали, більшого за 1 МБ, немає.</p>
   {:else}
-    <ul class="card">
+    <ul class="card" inert={working}>
       {#each found.things as old ([...old.folders, old.name].join("\\"))}
         <li
           oncontextmenu={(event) => {
@@ -84,6 +100,7 @@
             menu(old, { x: event.clientX, y: event.clientY });
           }}
         >
+          {#if marks.on}<MarkBox {marks} thing={old} />{/if}
           <span class="icon"><Icon name={old.is_folder ? "folder" : "file"} /></span>
           <span class="text">
             <span class="name" title={old.name}>{old.name}{#if old.personal}<span class="own">особисте</span>{/if}</span>
@@ -102,6 +119,7 @@
     {/if}
   {/if}
 {/if}
+<MarkedBar {root} {marks} {onmoved} bind:working />
 
 <style>
   p {
