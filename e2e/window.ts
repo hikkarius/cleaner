@@ -58,6 +58,18 @@ const old = (folders: string[], name: string, gb: number, is_folder: boolean, re
   refusal,
 });
 
+const program = (title: string, gb: number, more: object = {}) => ({
+  title,
+  folders: ["Program Files"],
+  name: title,
+  bytes: gb * GB,
+  is_game: false,
+  steam: null,
+  started: NOW - 5 * DAY,
+  with_windows: false,
+  ...more,
+});
+
 const big = (folders: string[], name: string, gb: number, more: object = {}) => ({
   folders,
   name,
@@ -197,6 +209,18 @@ export const ANSWERS: Record<string, unknown> = {
       old(["Films"], "film.mkv", 2, false),
     ],
   },
+  installed_programs: {
+    unplaced: 2,
+    list: [
+      program("Dota 2", 77.4, { folders: ["Program Files (x86)", "Steam", "steamapps", "common"], name: "dota 2 beta", is_game: true, steam: 570 }),
+      program("The Witcher", 15.7, { is_game: true, steam: 20900, started: NOW - 800 * DAY }),
+      program("Гра без Steam", 3.3, { is_game: true, started: null }),
+      program("Відеоредактор", 4.2, { started: NOW - 95 * DAY }),
+      program("Месенджер", 0.6, { with_windows: true }),
+      program("Калькулятор", 0.01),
+    ],
+  },
+  open_remover: true,
   what_changed: {
     since: NOW - 7 * DAY,
     by: 11.4 * GB,

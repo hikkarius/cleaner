@@ -20,7 +20,10 @@ pub mod leftovers;
 pub mod opened;
 pub mod personal;
 pub mod pick;
+pub mod programs;
 pub mod put_back;
+#[cfg(windows)]
+mod registry;
 pub mod scan;
 pub mod stale;
 

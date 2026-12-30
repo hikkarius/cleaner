@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { formatBytes } from "#lib/format.ts";
   import { formatWhen, loadInBin, loadPast, things, times, type Past } from "#lib/history.ts";
+  import BinButton from "./BinButton.svelte";
   import Icon from "./Icon.svelte";
   import PutBackButton from "./PutBackButton.svelte";
 
@@ -21,11 +22,14 @@
 {:else if past === null}
   <p class="quiet" role="status">Не вдалося прочитати історію.</p>
 {:else if past.times === 0}
-  <p class="quiet">Тут буде видно, що й коли ти прибрав. Поки що нічого.</p>
+  <div class="tools"><p class="quiet">Тут буде видно, що й коли ти прибрав. Поки що нічого.</p><BinButton /></div>
 {:else}
-  <p class="quiet">
-    Перенесено в Кошик: {formatBytes(past.bytes)} за {times(past.times)}. Поки Кошик не очищено, прибране можна повернути.
-  </p>
+  <div class="tools">
+    <p class="quiet">
+      Перенесено в Кошик: {formatBytes(past.bytes)} за {times(past.times)}. Поки Кошик не очищено, прибране можна повернути.
+    </p>
+    <BinButton />
+  </div>
   <ul class="card">
     {#each past.records as record, i (i)}
       <li>

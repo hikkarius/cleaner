@@ -1,83 +1,51 @@
-<script lang="ts" module>
-  export type View = "home" | "map" | "files" | "old" | "personal" | "clean" | "twins" | "history";
-</script>
-
 <script lang="ts">
-  import { chooseTheme, savedTheme } from "#lib/theme.ts";
-  import BinButton from "./BinButton.svelte";
-  import FastMode from "./FastMode.svelte";
+  import { SECTIONS, SETTINGS, type View } from "#lib/views.ts";
   import Icon from "./Icon.svelte";
 
   let {
     view,
-    fast,
     busy,
-    root,
     newer,
     onview,
     onupdate,
-    onsimple,
   }: {
     view: View;
-    /** Whether the program has administrator rights; null outside the Tauri window. */
-    fast: boolean | null;
     /** Files are moving to the Recycle Bin, so the person must not leave the screen. */
     busy: boolean;
-    /** The drive on screen. */
-    root: string;
     /** A newer version to offer, if any. */
     newer: string | null;
     onview: (view: View) => void;
     onupdate: (version: string) => void;
-    /** The person wants the simple version. */
-    onsimple: () => void;
   } = $props();
 
-  const VIEWS: { view: View; label: string; icon: string }[] = [
-    { view: "home", label: "Огляд", icon: "home" },
-    { view: "map", label: "Карта диска", icon: "map" },
-    { view: "files", label: "Найбільше", icon: "bars" },
-    { view: "old", label: "Давно не відкривав", icon: "clock" },
-    { view: "personal", label: "Особисте", icon: "person" },
-    { view: "clean", label: "Можна прибрати", icon: "clean" },
-    { view: "twins", label: "Однакові файли", icon: "twins" },
-    { view: "history", label: "Історія", icon: "history" },
-  ];
+  /** The tab each section was left on. */
+  let left = $state<Record<string, View>>({});
 
-  let theme = $state(savedTheme());
-
-  function switchTheme() {
-    theme = theme === "dark" ? "light" : "dark";
-    chooseTheme(theme);
+  function open({ title, views }: { title: string; views: View[] }) {
+    if (!views.includes(view)) onview(left[title] ?? views[0]);
   }
+
+  $effect(() => {
+    const section = SECTIONS.find(({ views }) => views.includes(view));
+    if (section) left[section.title] = view;
+  });
 </script>
 
+{#snippet line(section: typeof SETTINGS)}
+  <button type="button" class="item" disabled={busy} aria-current={section.views.includes(view) ? "page" : undefined} onclick={() => open(section)}>
+    <Icon name={section.icon} />{section.title}
+  </button>
+{/snippet}
+
 <nav aria-label="Розділи">
-  {#each VIEWS as item (item.view)}
-    <button
-      type="button"
-      class="item"
-      disabled={busy}
-      aria-current={view === item.view ? "page" : undefined}
-      onclick={() => onview(item.view)}
-    >
-      <Icon name={item.icon} />{item.label}
-    </button>
-  {/each}
+  {#each SECTIONS as section (section.title)}{@render line(section)}{/each}
   <span class="gap"></span>
   {#if newer}
     <button type="button" class="item" disabled={busy} onclick={() => newer && onupdate(newer)}>
       <Icon name="update" />Оновити до {newer}
     </button>
   {/if}
-  <button type="button" class="item" disabled={busy} onclick={onsimple}><Icon name="home" />Проста версія</button>
-  <button type="button" class="item" onclick={switchTheme}>
-    <Icon name={theme === "dark" ? "sun" : "moon"} />{theme === "dark" ? "Світла тема" : "Темна тема"}
-  </button>
-  {#if fast !== null}
-    <FastMode elevated={fast} {busy} {root} />
-  {/if}
-  <BinButton class="item" />
+  {@render line(SETTINGS)}
 </nav>
 
 <style>
@@ -95,7 +63,7 @@
     overflow-y: auto;
   }
 
-  nav :global(.item) {
+  .item {
     position: relative;
     display: flex;
     align-items: center;
@@ -111,11 +79,11 @@
     cursor: pointer;
   }
 
-  nav :global(.item:hover:not(:disabled)) {
+  .item:hover:not(:disabled) {
     background: var(--hover);
   }
 
-  nav :global(.item:disabled) {
+  .item:disabled {
     opacity: 0.5;
     cursor: default;
   }
@@ -138,9 +106,5 @@
 
   .gap {
     flex: 1;
-  }
-
-  nav :global(.quiet) {
-    padding: 0 12px;
   }
 </style>

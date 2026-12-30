@@ -24,35 +24,29 @@
     type ScanProgress,
     type ScanSummary,
   } from "#lib/scan.ts";
+  import { isOfDrive, NAMES, sectionOf, type View } from "#lib/views.ts";
   import BiggestFiles from "#lib/components/BiggestFiles.svelte";
+  import CleanCard from "#lib/components/CleanCard.svelte";
   import CleanupPanel from "#lib/components/CleanupPanel.svelte";
   import CrowdedFolders from "#lib/components/CrowdedFolders.svelte";
   import DiskMap from "#lib/components/DiskMap.svelte";
   import DriveBar from "#lib/components/DriveBar.svelte";
+  import DriveRing from "#lib/components/DriveRing.svelte";
   import DuplicatesPanel from "#lib/components/DuplicatesPanel.svelte";
   import FolderView from "#lib/components/FolderView.svelte";
   import HistoryPanel from "#lib/components/HistoryPanel.svelte";
+  import Icon from "#lib/components/Icon.svelte";
   import ItemMenu from "#lib/components/ItemMenu.svelte";
   import Overview from "#lib/components/Overview.svelte";
   import LeftoversCard from "#lib/components/LeftoversCard.svelte";
-  import MarkSwitch from "#lib/components/MarkSwitch.svelte";
   import OldPanel from "#lib/components/OldPanel.svelte";
   import PersonalPanel from "#lib/components/PersonalPanel.svelte";
-  import BinButton from "#lib/components/BinButton.svelte";
+  import ProgramsPanel from "#lib/components/ProgramsPanel.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
   import SimpleHome from "#lib/components/SimpleHome.svelte";
-  import Sidebar, { type View } from "#lib/components/Sidebar.svelte";
-
-  const TITLES: Record<View, string> = {
-    home: "Диск",
-    map: "Карта диска",
-    files: "Найбільше на",
-    old: "Давно не відкривав на",
-    personal: "Особисте на",
-    clean: "Що можна прибрати з",
-    twins: "Однакові файли на",
-    history: "Історія прибирань",
-  };
+  import SettingsPanel from "#lib/components/SettingsPanel.svelte";
+  import Sidebar from "#lib/components/Sidebar.svelte";
+  import Tabs from "#lib/components/Tabs.svelte";
 
   let info = $state<AppInfo | null>(null);
   let drives = $state<Drive[]>([]);
@@ -89,8 +83,6 @@
   /** The folder open on the map and in the list. */
   let path = $state<string[]>([]);
   let asList = $state(false);
-  /** «Найбільше» shows folders with thousands of small files instead of the biggest files. */
-  let crowded = $state(false);
   let category = $state<Category | null>(null);
   let menu = $state<ItemMenu | null>(null);
   /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
@@ -108,9 +100,17 @@
   /** The drive to scan as soon as the running scan stops. */
   let next: string | null = null;
 
+  /** What the disk holds: by this scan, or by the one before while this one runs. */
+  let shown = $derived(summary ?? (scanning ? (last?.summary ?? null) : null));
   /** The person must stay on this screen. */
   let busy = $derived(cleaning || updating !== null || waiting !== "" || leftovers.cleaning);
   let drive = $derived(drives.find((d) => d.root === root));
+  let title = $derived.by(() => {
+    const name = full ? sectionOf(view).title : NAMES[view];
+    if (view === "home") return drive ? `Диск ${driveLetter(drive)}` : name;
+    // With one drive there is nothing to tell apart.
+    return drive && isOfDrive(view) && drives.length > 1 ? `${name}, диск ${driveLetter(drive)}` : name;
+  });
   let others = $derived(drives.filter((d) => d.root !== root));
 
   async function loadOffer() {
@@ -216,11 +216,9 @@
   function choose(wanted: boolean) {
     full = wanted;
     keepFull(wanted);
-    show("home");
   }
 
   function openCategory(chosen: Category) {
-    crowded = false;
     view = "files";
     category = chosen;
   }
@@ -275,8 +273,17 @@
   });
 </script>
 
+{#snippet scanned()}
+  {#if scanning}
+    <button type="button" class="btn" disabled={stopping} onclick={stop}>Зупинити</button>
+  {:else}
+    {#if summary}<span class="quiet">Проскановано {formatWhen(scannedAt, new Date())}</span>{/if}
+    <button type="button" class="ghost" disabled={cleaning || waiting !== ""} onclick={() => scan(root)}>Сканувати знову</button>
+  {/if}
+{/snippet}
+
 <div class={["app", { simple: !full }]}>
-  {#if full}<Sidebar {view} {fast} {busy} {root} {newer} onview={show} onupdate={update} onsimple={() => choose(false)} />{/if}
+  {#if full}<Sidebar {view} {busy} {newer} onview={show} onupdate={update} />{/if}
   <main>
     {#if updating}
       <h1>Оновлюю до {updating}</h1>
@@ -289,34 +296,59 @@
     {:else}
       <header>
         {#if !full && view !== "home"}
-          <button type="button" class="btn" disabled={busy} onclick={() => show("home")}>Назад</button>
+          <button type="button" class="ghost" disabled={busy} onclick={() => show("home")}><Icon name="back" />Назад</button>
         {/if}
-        <h1 title={driveName(drive)}>{TITLES[view]}{view === "history" ? "" : ` ${driveLetter(drive)}`}</h1>
-        {#each others as other (other.root)}
-          <button type="button" class="btn" disabled={cleaning || stopping || waiting !== ""} title={driveName(other)} onclick={() => open(other.root)}>
-            {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
-          </button>
-        {/each}
-        {#if scanning}
-          <button type="button" class="btn" disabled={stopping} onclick={stop}>Зупинити</button>
-        {:else}
-          {#if summary}<span class="quiet">Проскановано {formatWhen(scannedAt, new Date())}</span>{/if}
-          <button type="button" class="btn" disabled={cleaning || waiting !== ""} onclick={() => scan(root)}>Сканувати знову</button>
+        <h1 title={driveName(drive)}>{title}</h1>
+        {#if isOfDrive(view)}
+          {#each others as other (other.root)}
+            <button type="button" class="btn" disabled={cleaning || stopping || waiting !== ""} title={driveName(other)} onclick={() => open(other.root)}>
+              {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
+            </button>
+          {/each}
+          {#if full || view !== "home"}{@render scanned()}{/if}
+        {/if}
+        {#if !full && view === "home"}
+          {#if newer}<button type="button" class="btn" disabled={busy} onclick={() => newer && update(newer)}>Оновити до {newer}</button>{/if}
+          <button type="button" class="ghost" disabled={busy} onclick={() => show("history")}><Icon name="history" />Історія</button>
+          <button type="button" class="ghost" disabled={busy} onclick={() => show("settings")}><Icon name="gear" />Налаштування</button>
         {/if}
       </header>
+      {#if full && sectionOf(view).views.length > 1}
+        <Tabs views={sectionOf(view).views} {view} {busy} onview={show} />
+      {/if}
 
-      {#if view === "home"}
-        <DriveBar {drive} categories={(summary ?? (scanning ? last?.summary : null))?.categories ?? null} />
+      {#if view === "home" && full}
+        <DriveBar {drive} categories={shown?.categories ?? null} />
       {/if}
 
       {#if view === "history"}
         <HistoryPanel />
+      {:else if view === "settings"}
+        <SettingsPanel {full} {fast} {busy} {root} {info} {newer} onfull={choose} onupdate={update} />
+      {:else if view === "home" && !full}
+        <div class="stage">
+          <DriveRing {drive} categories={shown?.categories ?? null} />
+          <div class="beside">
+            {#if waiting}
+              <p role="status">{waiting}</p>
+            {:else if scanning}
+              {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
+              <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
+            {:else if !summary}
+              <p role="status">{message}</p>
+            {:else}
+              <CleanCard {offer} plain onclean={() => show("clean")} />
+            {/if}
+          </div>
+        </div>
+        {#if summary}<SimpleHome spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />{/if}
+        <footer>{@render scanned()}</footer>
       {:else if waiting}
         <p role="status">{waiting}</p>
       {:else if scanning}
         {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
         <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
-        {#if full && view === "home" && last}
+        {#if view === "home" && last}
           <p class="quiet">Поки що показую минулий результат: {formatWhen(last.at, new Date())}. Новий з'явиться сам.</p>
           <Overview
             {drive}
@@ -332,8 +364,6 @@
         {/if}
       {:else if !summary}
         <p role="status">{message}</p>
-      {:else if view === "home" && !full}
-        <SimpleHome {offer} spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />
       {:else if view === "home"}
         <Overview
           {drive}
@@ -352,7 +382,7 @@
         </p>
       {:else if view === "map"}
         <div class="switch" role="group" aria-label="Як показати">
-          <button type="button" aria-pressed={!asList} onclick={() => (asList = false)}>Карта</button>
+          <button type="button" aria-pressed={!asList} onclick={() => (asList = false)}>Плитки</button>
           <button type="button" aria-pressed={asList} onclick={() => (asList = true)}>Список</button>
         </div>
         {#if asList}
@@ -361,28 +391,19 @@
           <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
         {/if}
       {:else if view === "files"}
-        <div class="tools">
-          <div class="switch" inert={cleaning} role="group" aria-label="Що показати">
-            <button type="button" aria-pressed={!crowded} onclick={() => (crowded = false)}>Великі файли</button>
-            <button type="button" aria-pressed={crowded} onclick={() => (crowded = true)}>Багато дрібних</button>
-          </div>
-          {#if !crowded}<MarkSwitch marks={marks.files} disabled={cleaning} />{/if}
-        </div>
-        {#if crowded}
-          <CrowdedFolders {root} {removed} onmenu={(target, at) => menu?.open(target, at)} />
-        {:else}
-          <BiggestFiles
-            {root}
-            categories={summary.categories.map((c) => c.category)}
-            bind:category
-            {removed}
-            onmenu={(target, at) => menu?.open(target, at)}
-            onopen={openOnMap}
-            marks={marks.files}
-            onmoved={afterPicked}
-            bind:working={cleaning}
-          />
-        {/if}
+        <BiggestFiles
+          {root}
+          categories={summary.categories.map((c) => c.category)}
+          bind:category
+          {removed}
+          onmenu={(target, at) => menu?.open(target, at)}
+          onopen={openOnMap}
+          marks={marks.files}
+          onmoved={afterPicked}
+          bind:working={cleaning}
+        />
+      {:else if view === "crowded"}
+        <CrowdedFolders {root} {removed} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "old"}
         <OldPanel
           {root}
@@ -392,6 +413,8 @@
           onmoved={afterPicked}
           bind:working={cleaning}
         />
+      {:else if view === "programs"}
+        <ProgramsPanel {root} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "personal"}
         <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "twins"}
@@ -407,14 +430,6 @@
           <LeftoversCard state={leftovers} fast={fast === true} />
         {/if}
       {/if}
-    {/if}
-    {#if !full && view === "home" && !loading && !updating}
-      <footer>
-        {#if newer}<button type="button" class="btn primary" disabled={busy} onclick={() => newer && update(newer)}>Оновити до {newer}</button>{/if}
-        <button type="button" class="btn" disabled={busy} onclick={() => show("history")}>Історія</button>
-        <BinButton class="btn" />
-        <button type="button" class="btn" disabled={busy} onclick={() => choose(true)}>Повна версія</button>
-      </footer>
     {/if}
     <ItemMenu
       bind:this={menu}
@@ -460,8 +475,49 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: space-between;
     gap: 8px;
+  }
+
+  .stage {
+    display: flex;
+    align-items: center;
+    gap: 56px;
+    padding: 4px 20px;
+  }
+
+  .beside {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .ghost {
+    min-height: 44px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .ghost:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .ghost:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   header {
