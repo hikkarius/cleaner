@@ -17,6 +17,7 @@
     onclean,
     oncategory,
     onopen,
+    earlier = false,
   }: {
     drive: Drive | undefined;
     summary: ScanSummary;
@@ -30,6 +31,8 @@
     oncategory: (category: Category) => void;
     /** Opens the folder on the map's list. */
     onopen: (folders: string[]) => void;
+    /** These are the totals of an earlier scan, while the new one runs. */
+    earlier?: boolean;
   } = $props();
 
   /** Less than this unseen is not worth a line: the drive changes while it is read. */
@@ -70,7 +73,7 @@
   </section>
 {/if}
 
-<ChangesCard root={summary.root} {removed} {onopen} />
+{#if !earlier}<ChangesCard root={summary.root} {removed} {onopen} />{/if}
 
 {#if summary.categories.length === 0}
   <p class="quiet">Тут нічого не займає місця.</p>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatBytes } from "#lib/format.ts";
+  import { leftLine, outlook, type LastScan } from "#lib/last-scan.ts";
   import type { ScanProgress } from "#lib/scan.ts";
 
   let {
@@ -7,19 +8,38 @@
     progress,
     fast,
     stopping,
+    last,
+    since,
   }: {
     root: string;
     progress: ScanProgress | null;
     /** Whether the program has administrator rights, so a whole drive is read from its table. */
     fast: boolean;
     stopping: boolean;
+    /** The scan before this one, to tell how long it will take. */
+    last: LastScan | null;
+    /** When this scan began, as `Date.now()`. */
+    since: number;
   } = $props();
+
+  let now = $state(Date.now());
+  $effect(() => {
+    const ticking = setInterval(() => (now = Date.now()), 500);
+    return () => clearInterval(ticking);
+  });
+
+  let ahead = $derived(outlook(last, progress, fast, now - since));
 </script>
 
 <section class="card" aria-label="Сканування {root}">
   <h2>{stopping ? "Зупиняю…" : `Дивлюся, що займає ${root}`}</h2>
-  <div class="running" aria-hidden="true"></div>
+  {#if ahead}
+    <progress aria-label="Скільки проскановано" max="1" value={ahead.share}></progress>
+  {:else}
+    <div class="running" aria-hidden="true"></div>
+  {/if}
   <p>
+    {#if ahead?.seconds != null && !stopping}<strong>{leftLine(ahead.seconds)}</strong> ·{/if}
     {formatBytes(progress?.bytes ?? 0)} · файлів: {(progress?.files ?? 0).toLocaleString("uk-UA")} · папок:
     {(progress?.folders ?? 0).toLocaleString("uk-UA")}
   </p>
@@ -46,6 +66,12 @@
   h2 {
     font-size: 16px;
     font-weight: 600;
+  }
+
+  progress {
+    width: 100%;
+    height: 8px;
+    accent-color: var(--accent);
   }
 
   .running {

@@ -7,6 +7,8 @@
   import { DuplicateSearch } from "#lib/duplicates.svelte.ts";
   import { loadFastMode } from "#lib/fast-mode.ts";
   import { formatBytes } from "#lib/format.ts";
+  import { formatWhen } from "#lib/history.ts";
+  import { savedScan, saveScan, type LastScan } from "#lib/last-scan.ts";
   import { Leftovers } from "#lib/leftovers.svelte.ts";
   import { findUpdate, installUpdate, rememberTry, triedBefore } from "#lib/update.ts";
   import { Marks, pathOf } from "#lib/marks.svelte.ts";
@@ -66,6 +68,9 @@
   let cleaning = $state(false);
   let progress = $state<ScanProgress | null>(null);
   let summary = $state<ScanSummary | null>(null);
+  /** The scan before this one, shown until this one ends. */
+  let last = $state.raw<LastScan | null>(null);
+  let since = $state(0);
   let message = $state("");
   /** What can be cleaned; kept here so every screen speaks of the same offer. */
   let offer = $state<CleanupOffer | NoOffer | null | undefined>(undefined);
@@ -108,6 +113,8 @@
     }
     root = wanted;
     scanning = true;
+    last = savedScan(wanted);
+    since = Date.now();
     progress = null;
     summary = null;
     offer = undefined;
@@ -126,8 +133,10 @@
       // Free space may have changed since the last look, for example after emptying the Recycle Bin.
       const fresh = await loadDrives();
       if (fresh.length > 0) drives = fresh;
-      if (outcome.ok) summary = outcome.summary;
-      else message = failureMessage(outcome.failure);
+      if (outcome.ok) {
+        summary = outcome.summary;
+        saveScan(summary, Math.round(Date.now() / 1000));
+      } else message = failureMessage(outcome.failure);
     } catch {
       message = failureMessage("failed");
     } finally {
@@ -152,6 +161,12 @@
   function show(wanted: View) {
     category = null;
     view = wanted;
+  }
+
+  function openCategory(chosen: Category) {
+    crowded = false;
+    view = "files";
+    category = chosen;
   }
 
   function openOnMap(folders: string[]) {
@@ -226,13 +241,27 @@
       </header>
 
       {#if view === "home"}
-        <DriveBar {drive} categories={summary?.categories ?? null} />
+        <DriveBar {drive} categories={(summary ?? (scanning ? last?.summary : null))?.categories ?? null} />
       {/if}
 
       {#if view === "history"}
         <HistoryPanel />
       {:else if scanning}
-        <ScanStatus {root} {progress} fast={fast === true} {stopping} />
+        <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
+        {#if view === "home" && last}
+          <p class="quiet">Поки що показую минулий результат: {formatWhen(last.at, new Date())}. Новий з'явиться сам.</p>
+          <Overview
+            {drive}
+            summary={last.summary}
+            offer={undefined}
+            moved={0}
+            removed={0}
+            onopen={openOnMap}
+            onclean={() => show("clean")}
+            oncategory={openCategory}
+            earlier
+          />
+        {/if}
       {:else if !summary}
         <p role="status">{message}</p>
       {:else if view === "home"}
@@ -244,11 +273,7 @@
           {removed}
           onopen={openOnMap}
           onclean={() => show("clean")}
-          oncategory={(chosen) => {
-            crowded = false;
-            view = "files";
-            category = chosen;
-          }}
+          oncategory={openCategory}
         />
         <p class="quiet foot">
           Прочитано {summary.file_count.toLocaleString("uk-UA")} файлів за {formatDuration(summary.elapsed_ms)}{info
