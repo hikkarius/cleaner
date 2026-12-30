@@ -26,3 +26,8 @@ export const SAFETY_LABELS: Record<Safety, string> = {
   keep: "Не чіпати",
   unknown: "Невідомо",
 };
+
+/** The mark on a row. What the program only guesses at says so in its own words ("Схоже, …"). */
+export function safetyLabel({ safety, what }: Class): string {
+  return safety === "unknown" && what.startsWith("Схоже") ? "Здогад" : SAFETY_LABELS[safety];
+}

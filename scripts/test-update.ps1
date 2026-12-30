@@ -30,6 +30,24 @@ function Build([string]$version) {
     return $setup.Name
 }
 
+Add-Type -Namespace Native -Name Window -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int how);
+[DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
+'@
+
+# A minimized program must close when its window is asked to, as the taskbar does it. CloseMainWindow is no
+# good here: with the window minimized .NET takes another one for the main, a hidden one of the event loop.
+function Close-Minimized($process) {
+    $window = $process.MainWindowHandle
+    [Native.Window]::ShowWindow($window, 6) | Out-Null
+    Start-Sleep 20
+    $process.Refresh()
+    Write-Host "Main window $window, while minimized .NET says $($process.MainWindowHandle)"
+    [Native.Window]::PostMessage($window, 0x10, 0, 0) | Out-Null
+    if (-not $process.WaitForExit(20000)) { throw "The minimized program did not close" }
+    Write-Host "Closed while minimized"
+}
+
 $old = Build "0.0.1"
 $new = Build "0.0.2"
 @{
@@ -60,6 +78,7 @@ try {
             Start-Sleep 15
             $still = Get-Process -Id $running[0].Id -ErrorAction SilentlyContinue
             if (-not $still) { throw "The new version closed" }
+            Close-Minimized $still
             exit 0
         }
     }

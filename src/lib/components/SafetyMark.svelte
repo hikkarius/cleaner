@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { SAFETY_LABELS, type Class } from "#lib/classes.ts";
+  import { safetyLabel, type Class } from "#lib/classes.ts";
 
   let { of }: { of: Class } = $props();
 </script>
 
 <span class={["mark", of.safety]} title={of.what}>
-  <span class="dot" aria-hidden="true"></span>{SAFETY_LABELS[of.safety]}
+  <span class="dot" aria-hidden="true"></span>{safetyLabel(of)}
 </span>
 
 <style>

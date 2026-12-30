@@ -43,7 +43,7 @@
   let unseen = $derived(drive ? unseenBytes(drive, summary.categories) - moved : 0);
 </script>
 
-<CleanCard {offer} {onclean} />
+{#if !earlier}<CleanCard {offer} {onclean} />{/if}
 
 {#if !earlier}<ChangesCard root={summary.root} {removed} {onopen} />{/if}
 
