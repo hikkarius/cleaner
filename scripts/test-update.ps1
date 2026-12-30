@@ -30,6 +30,18 @@ function Build([string]$version) {
     return $setup.Name
 }
 
+Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int how);'
+
+# A minimized program must close when Windows asks, as from its button on the taskbar.
+function Close-Minimized($process) {
+    [Native.Window]::ShowWindow($process.MainWindowHandle, 6) | Out-Null
+    Start-Sleep 20
+    $process.Refresh()
+    if (-not $process.CloseMainWindow()) { throw "The minimized window could not be asked to close" }
+    if (-not $process.WaitForExit(20000)) { throw "The minimized program did not close" }
+    Write-Host "Closed while minimized"
+}
+
 $old = Build "0.0.1"
 $new = Build "0.0.2"
 @{
@@ -60,6 +72,7 @@ try {
             Start-Sleep 15
             $still = Get-Process -Id $running[0].Id -ErrorAction SilentlyContinue
             if (-not $still) { throw "The new version closed" }
+            Close-Minimized $still
             exit 0
         }
     }

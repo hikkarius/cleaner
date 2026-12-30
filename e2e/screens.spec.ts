@@ -297,8 +297,8 @@ test.describe("the simple version", () => {
   test("everything is on one screen, and each part opens and leads back", async ({ window }) => {
     await expect(window.getByRole("navigation")).toHaveCount(0);
     const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
-    await expect(row("Великі файли")).toContainText("16 ГБ"); // without the game
-    await expect(row("Давно не відкривав")).toContainText("6 ГБ"); // without OneDrive
+    await expect(row("Великі файли")).toContainText("4 файли від 1 ГБ 18 ГБ");
+    await expect(row("Давно не відкривав")).toContainText("12 ГБ");
     for (const [button, title] of [
       ["Переглянути і прибрати", "Що можна прибрати"],
       ["Переглянути: Великі файли", "Найбільше"],
@@ -315,6 +315,19 @@ test.describe("the simple version", () => {
       const over = await window.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       expect(over).toBeLessThanOrEqual(0);
     }
+  });
+
+  test("the buttons stay where they are when the sum comes", async ({ window }) => {
+    const button = window.getByRole("button", { name: "Переглянути: Великі файли" });
+    const place = async () => (await button.boundingBox())?.y;
+    const after = await place();
+    await window.evaluate(() => {
+      const { answers } = window as unknown as { answers: Record<string, unknown> };
+      answers.cleanup_plan = new Promise(() => {}); // still counting
+    });
+    await window.getByRole("button", { name: "Сканувати знову" }).click();
+    await expect(window.getByText("Рахую, що можна звільнити")).toBeVisible();
+    expect(await place()).toBe(after);
   });
 
   test("the choice of the version is remembered", async ({ window }) => {

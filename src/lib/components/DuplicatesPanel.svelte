@@ -43,6 +43,7 @@
   let failed = $state(false);
 
   let groups = $derived(search.found?.groups ?? []);
+  let spare = $derived(spareCopies(groups));
   let chosen = $derived(chosenCopies(groups, search.chosen));
 
   function set(path: string, on: boolean) {
@@ -141,8 +142,9 @@
         <button
           type="button"
           class="btn"
+          disabled={spare.size === 0}
           title="У кожній групі лишає старішу копію, а ту, що в Завантаженнях чи на робочому столі, позначає. Особистого позначити не можна"
-          onclick={() => (search.chosen = spareCopies(groups))}
+          onclick={() => (search.chosen = spare)}
         >
           Позначити зайві
         </button>

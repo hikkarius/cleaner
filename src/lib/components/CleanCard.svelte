@@ -13,7 +13,8 @@
     onclean: () => void;
   } = $props();
 
-  let found = $derived(cleanable(offer && typeof offer === "object" ? offer.groups : []));
+  let ready = $derived(offer && typeof offer === "object" ? offer : null);
+  let found = $derived(cleanable(ready?.groups ?? []));
 </script>
 
 {#if offer === "rescan"}
@@ -44,6 +45,24 @@
       {found.safe > 0 ? "Переглянути і прибрати" : "Переглянути"}
     </button>
   </section>
+{:else}
+  <!-- Keeps the place, so what is below does not jump under the pointer. -->
+  <section class="hero card" aria-busy={offer === undefined}>
+    <span class="icon"><Icon name="spark" /></span>
+    <div class="text">
+      {#if offer === undefined}
+        <h2>Рахую, що можна звільнити…</h2>
+        <p>Це кілька секунд.</p>
+      {:else if ready}
+        <h2>Зайвого немає</h2>
+        <p>Тимчасових файлів і кешів, які варто прибрати, зараз не видно.</p>
+      {:else}
+        <h2>Не вдалося порахувати, що можна звільнити</h2>
+        <p>Натисни «Чому?», щоб побачити причину.</p>
+      {/if}
+    </div>
+    {#if offer !== undefined && !ready}<button type="button" class="btn" onclick={onclean}>Чому?</button>{/if}
+  </section>
 {/if}
 
 <style>
@@ -51,7 +70,10 @@
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 16px 20px;
+    /* Two lines of the smaller text, so the place is the same before and after the sum is known. */
+    min-height: 88px;
+    box-sizing: border-box;
+    padding: 10px 20px;
     background: var(--hero);
     border-color: var(--hero-border);
   }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { CleanupOffer, NoOffer } from "#lib/cleanup.ts";
-  import { formatBytes } from "#lib/format.ts";
+  import { count, formatBytes } from "#lib/format.ts";
   import { loadBiggestFiles } from "#lib/scan.ts";
   import { loadOld } from "#lib/stale.ts";
   import CleanCard from "./CleanCard.svelte";
@@ -22,12 +22,18 @@
     onview: (view: View) => void;
   } = $props();
 
-  let big = $state<number | null>(null);
-  let old = $state<number | null>(null);
+  type Sum = { count: number; bytes: number };
+  let big = $state<Sum | null>(null);
+  let old = $state<Sum | null>(null);
 
-  /** What of `things` can go from here. */
-  const sum = (things: { bytes: number; refusal: unknown }[]) =>
-    things.reduce((bytes, thing) => (thing.refusal ? bytes : bytes + thing.bytes), 0);
+  /** The same things as in the list behind the button, whether or not they can go from here. */
+  const sum = (things: { bytes: number }[]): Sum => ({
+    count: things.length,
+    bytes: things.reduce((bytes, thing) => bytes + thing.bytes, 0),
+  });
+  const files = (of: Sum | null) => (of?.count ? `${count(of.count, "файл", "файли", "файлів")} від 1 ГБ` : "Від 1 ГБ");
+  const things = (of: Sum | null) =>
+    of?.count ? `${count(of.count, "річ", "речі", "речей")}, яких понад рік не чіпав` : "Понад рік не чіпав";
 
   $effect(() => {
     void changed;
@@ -36,8 +42,8 @@
   });
 
   let rows = $derived<{ view: View; icon: string; title: string; what: string; bytes: number | null; go: string }[]>([
-    { view: "files", icon: "bars", title: "Великі файли", what: "Те, що можна прибрати, від 1 ГБ", bytes: big, go: "Переглянути" },
-    { view: "old", icon: "clock", title: "Давно не відкривав", what: "Понад рік не чіпав", bytes: old, go: "Переглянути" },
+    { view: "files", icon: "bars", title: "Великі файли", what: files(big), bytes: big?.bytes ?? null, go: "Переглянути" },
+    { view: "old", icon: "clock", title: "Давно не відкривав", what: things(old), bytes: old?.bytes ?? null, go: "Переглянути" },
     {
       view: "twins",
       icon: "twins",

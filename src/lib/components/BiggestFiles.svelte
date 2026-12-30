@@ -62,7 +62,7 @@
   /** What the short list leaves out. */
   const hidden = ({ untouchable_count, untouchable_bytes }: Biggest) =>
     untouchable_count > 0
-      ? `Сховано те, що не варто чіпати (Windows, програми, ігри): ${count(untouchable_count, "файл", "файли", "файлів")} на ${formatBytes(untouchable_bytes)}, і все менше за 1 ГБ.`
+      ? `Сховано те, що не варто чіпати (Windows, програми та їхні дані, ігри): ${count(untouchable_count, "файл", "файли", "файлів")} на ${formatBytes(untouchable_bytes)}, і все менше за 1 ГБ.`
       : "Сховано все менше за 1 ГБ.";
 
   let shown: Category | null | undefined;
