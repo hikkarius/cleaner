@@ -125,7 +125,10 @@ const ANSWERS: Record<string, unknown> = {
       entry("Дуже довга назва папки, яка не вміщається в один рядок і має бути обрізана без зламаного вигляду", 9, true, ARCHIVE),
     ],
   },
-  biggest_files: [
+  biggest_files: {
+    untouchable_count: 14,
+    untouchable_bytes: 80 * GB,
+    files: [
     {
       folders: ["Users", "a", "Videos"],
       name: "Стрім.mp4",
@@ -139,7 +142,7 @@ const ANSWERS: Record<string, unknown> = {
     big(["Users", "a", "Downloads"], "Запис екрана.mkv", 4),
     big(["Users", "a", "Desktop", "Уроки"], "Урок 1.mp4", 3, { personal: true }),
     big(["Games"], "pak01_dir.vpk", 2, { refusal: "game", class: kind("games", "keep", "Гра.") }),
-  ],
+  ]},
   cleanup_plan: {
     generation: 1,
     elsewhere: [{ title: "Spotify", how: "Прибирай у Spotify: Налаштування → Сховище → Очистити кеш.", bytes: 3 * GB }],

@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
   import { CATEGORIES, type Category } from "#lib/categories.ts";
-  import { formatBytes } from "#lib/format.ts";
-  import { joinPath, loadBiggestFiles, type FileHit } from "#lib/scan.ts";
+  import { count, formatBytes } from "#lib/format.ts";
+  import { joinPath, loadBiggestFiles, type Biggest, type FileHit } from "#lib/scan.ts";
   import { openedLine } from "#lib/opened.ts";
   import type { At, Target } from "#lib/pick.ts";
   import { whyNotMarked, type Marks } from "#lib/marks.svelte.ts";
@@ -38,7 +38,10 @@
     working: boolean;
   } = $props();
 
-  let files = $state<FileHit[] | null>(null);
+  let found = $state.raw<Biggest | null>(null);
+  let files = $derived(found?.files ?? null);
+  /** The person asked to see also what is not theirs to clean, and what is small. */
+  let all = $state(false);
   const now = Date.now() / 1000;
 
   function menu(file: FileHit, at: At) {
@@ -56,16 +59,24 @@
 
   let named = $state("");
 
+  /** What the short list leaves out. */
+  const hidden = ({ untouchable_count, untouchable_bytes }: Biggest) =>
+    untouchable_count > 0
+      ? `Сховано те, що не варто чіпати (Windows, програми, ігри): ${count(untouchable_count, "файл", "файли", "файлів")} на ${formatBytes(untouchable_bytes)}, і все менше за 1 ГБ.`
+      : "Сховано все менше за 1 ГБ.";
+
   let shown: Category | null | undefined;
   $effect(() => {
     const wanted = category;
     const words = named;
+    const everything = all;
     void removed;
     // The same group read again keeps the old list till the new one comes, so nothing blinks.
-    if (shown !== wanted) files = null;
+    if (shown !== wanted) found = null;
     shown = wanted;
-    void loadBiggestFiles(wanted, words).then((result) => {
-      if (wanted === category && words === named) files = result; // else the person has already chosen another group
+    void loadBiggestFiles(wanted, words, everything).then((result) => {
+      // Otherwise the person has already chosen another group.
+      if (wanted === category && words === named && everything === all) found = result;
     });
   });
 </script>
@@ -81,7 +92,9 @@
 {#if files === null}
   <p class="quiet">Шукаю найбільші файли…</p>
 {:else if files.length === 0}
-  <p class="quiet">{named.trim() ? "Файлів із такою назвою немає." : "Файлів не знайдено."}</p>
+  <p class="quiet">
+    {named.trim() ? "Файлів із такою назвою немає." : all ? "Файлів не знайдено." : "Великих файлів, які варто переглянути, тут немає."}
+  </p>
 {:else}
   <ol class="rows card" inert={working}>
     {#each files as file, i (i)}
@@ -107,6 +120,12 @@
       </li>
     {/each}
   </ol>
+{/if}
+{#if found && !named.trim()}
+  <div class="rest" inert={working}>
+    <p class="quiet">{all ? "Показано все, разом із тим, що краще не чіпати." : hidden(found)}</p>
+    <button type="button" class="btn" onclick={() => (all = !all)}>{all ? "Сховати зайве" : "Показати все"}</button>
+  </div>
 {/if}
 <MarkedBar {root} {marks} {list} {onmoved} bind:working />
 
@@ -150,6 +169,16 @@
     background: var(--accent);
     color: var(--on-accent);
     font-weight: 600;
+  }
+
+  .rest {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .rest p {
+    margin: 0;
   }
 
   .rows {

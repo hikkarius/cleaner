@@ -82,6 +82,8 @@ test("personal folders open, change their theme and are never moved unseen", asy
   await window.getByRole("menuitem", { name: "Перемістити в Кошик…" }).click();
   const move = window.getByRole("dialog").getByRole("button", { name: "Перемістити в Кошик" });
   await expect(move).toBeDisabled();
+  await expect(window.getByRole("checkbox", { name: "Я переглянув" })).toBeDisabled(); // not opened yet
+  await window.getByRole("dialog").getByRole("button", { name: "Відкрити папку" }).click();
   await window.getByRole("checkbox", { name: "Я переглянув" }).check();
   await move.click();
   expect((await callsOf(window, "recycle_entry"))[0][1]).toMatchObject({ name: "Курсова", reviewed: true });
@@ -110,7 +112,29 @@ test("files are looked for by name", async ({ window }) => {
   await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
   await window.getByRole("searchbox").fill("стрім");
   await expect(window.getByText("Стрім.mp4")).toBeVisible();
-  expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toEqual({ only: null, named: "стрім" });
+  expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toEqual({ only: null, named: "стрім", all: false });
+});
+
+test("what is not to be touched is hidden until asked for", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await expect(window.getByText("14 файлів на 80 ГБ, і все менше за 1 ГБ")).toBeVisible();
+  await window.getByRole("button", { name: "Показати все" }).click();
+  await expect(window.getByRole("button", { name: "Сховати зайве" })).toBeVisible();
+  expect((await callsOf(window, "biggest_files")).map(([, args]) => args.all)).toEqual([false, true]);
+});
+
+test("a personal copy can't be marked among equal files", async ({ window }) => {
+  const file = (path: string, keep: boolean, personal: boolean) => ({
+    path, folders: [], name: path, modified: NOW, opened: null, keep, personal,
+  });
+  await answerWith(window, "find_duplicates", {
+    spare_bytes: 5, hidden_groups: 0,
+    groups: [{ bytes: 5, files: [file("C:\\own.pdf", false, true), file("C:\\copy.pdf", true, false)] }],
+  });
+  await window.getByRole("navigation").getByRole("button", { name: "Однакові файли" }).click();
+  await window.getByRole("button", { name: "Шукати однакові файли" }).click();
+  await expect(window.getByRole("checkbox", { name: "own.pdf" })).toBeDisabled();
+  await expect(window.getByRole("checkbox", { name: "copy.pdf" })).toBeEnabled();
 });
 
 test("folders with thousands of small files are listed and open", async ({ window }) => {

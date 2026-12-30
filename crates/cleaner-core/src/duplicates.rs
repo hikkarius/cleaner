@@ -16,7 +16,7 @@ use crate::scan::{FolderNode, Place};
 use rayon::prelude::*;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
+use std::fs::{File, FileTimes};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -42,7 +42,7 @@ pub struct Twin {
     pub opened: Option<Opened>,
     /// The one of its group to keep, if the person asks the program to mark the rest.
     pub keep: bool,
-    /// In a personal folder, so the program never marks it by itself; set by [`Found::note_personal`].
+    /// In a personal folder, so it goes only alone, after a look; set by [`note_personal`].
     pub personal: bool,
 }
 
@@ -65,12 +65,10 @@ pub struct Found {
     pub hidden_groups: u64,
 }
 
-impl Found {
-    /// Notes which files lie in the person's own folders.
-    pub fn note_personal(&mut self, personal: &Personal) {
-        for file in self.groups.iter_mut().flat_map(|g| &mut g.files) {
-            file.personal = personal.theme_of(&file.path, false).is_some();
-        }
+/// Notes which files lie in the person's own folders.
+pub fn note_personal(groups: &mut [Twins], personal: &Personal) {
+    for file in groups.iter_mut().flat_map(|g| &mut g.files) {
+        file.personal = personal.theme_of(&file.path, false).is_some();
     }
 }
 
@@ -291,7 +289,8 @@ fn hash(
     if search.is_stopped() || is_link(&std::fs::symlink_metadata(path).ok()?) {
         return None;
     }
-    let mut file = open_quietly(path).ok()?.take(limit);
+    let file = Quiet::open(path).ok()?;
+    let mut file = (&file.0).take(limit);
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![
         0u8;
@@ -316,8 +315,30 @@ fn hash(
     }
 }
 
-/// Opens a file to read so that Windows does not count this as the person opening it: "last opened"
-/// must stay true.
+/// A file open to read so that this does not count as the person opening it: "last opened" must stay
+/// true. Asking Windows not to note the reading is not enough on every drive, so the time it had is also
+/// put back at the end.
+struct Quiet(File, Option<FileTimes>);
+
+impl Quiet {
+    fn open(path: &Path) -> io::Result<Quiet> {
+        // Read before the file is opened: opening may count too.
+        let opened = std::fs::metadata(path).and_then(|meta| meta.accessed());
+        let times = opened.ok().map(|at| FileTimes::new().set_accessed(at));
+        Ok(Quiet(open_quietly(path)?, times))
+    }
+}
+
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        if let Some(times) = self.1 {
+            // Fails only where the file could be opened just to read; its times do not change there.
+            let _ = self.0.set_times(times);
+        }
+    }
+}
+
+/// Opens a file and asks Windows not to note its reading.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn open_quietly(path: &Path) -> io::Result<File> {
@@ -368,7 +389,7 @@ fn worth_keeping(twin: &Twin) -> (bool, u64, usize) {
 
 /// Sends the files of `groups` named in `chosen` (full paths) to the Recycle Bin through `send`, each
 /// checked again first. In every group a file that was not chosen must still be there unchanged since
-/// `scanned_at`, or nothing of that group goes. Paths that are not in `groups` are ignored.
+/// `scanned_at`, or nothing of that group goes. A personal one stays. Paths that are not in `groups` are ignored.
 pub fn recycle_copies(
     groups: &[Twins],
     chosen: &HashSet<String>,
@@ -408,7 +429,9 @@ fn recycle_at(
             }
             done += 1;
             // Asked before each one: the copy that stays must be there at that very moment.
-            let safe = if staying.iter().any(|kept| unchanged(kept).is_ok()) {
+            let safe = if twin.personal {
+                Err(Why::Personal)
+            } else if staying.iter().any(|kept| unchanged(kept).is_ok()) {
                 unchanged(twin)
             } else {
                 Err(Why::LastCopy)
@@ -613,6 +636,40 @@ mod tests {
         let outcome = fake.recycle(&groups, &[b], later());
         assert_eq!(outcome.left[0].why, Why::LastCopy);
         assert!(fake.real(b).exists());
+    }
+
+    #[test]
+    fn reading_does_not_count_as_opening() {
+        let fake = Fake::new();
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        let names = [r"D:\a.mp4", r"D:\b.mp4"];
+        for name in names {
+            fake.make(name, &vec![1; MB]);
+            let file = File::options().write(true).open(fake.real(name));
+            let times = FileTimes::new().set_accessed(long_ago);
+            file.expect("opens").set_times(times).expect("sets");
+        }
+        let found = fake.find(&Search::default()).expect("not stopped");
+        assert_eq!(found.groups.len(), 1);
+        for name in names {
+            let meta = std::fs::metadata(fake.real(name)).expect("is there");
+            assert_eq!(meta.accessed().expect("known"), long_ago, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_personal_copy_stays() {
+        let fake = Fake::new();
+        let (a, b) = (r"D:\a.mp4", r"D:\b.mp4");
+        fake.make(a, &vec![1; MB]);
+        fake.make(b, &vec![1; MB]);
+        let mut groups = fake.find(&Search::default()).expect("not stopped").groups;
+        for file in groups[0].files.iter_mut().filter(|f| f.path == a) {
+            file.personal = true;
+        }
+        let outcome = fake.recycle(&groups, &[a], later());
+        assert_eq!((outcome.recycled, outcome.left[0].why), (0, Why::Personal));
+        assert_eq!(fake.recycle(&groups, &[b], later()).recycled, 1);
     }
 
     #[test]

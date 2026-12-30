@@ -12,6 +12,7 @@ pub mod drives;
 pub mod duplicates;
 pub mod elevation;
 pub mod fast_scan;
+mod guess;
 pub mod history;
 pub mod in_use;
 pub mod leftovers;

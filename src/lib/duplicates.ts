@@ -9,7 +9,7 @@ export type Twin = {
   opened: Opened | null;
   /** The one to keep, if the person asks the program to mark the rest. */
   keep: boolean;
-  /** In a personal folder: never marked by the program itself. */
+  /** In a personal folder: it goes only alone, after a look. */
   personal: boolean;
 };
 

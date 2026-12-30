@@ -12,6 +12,7 @@
   import type { DuplicateSearch } from "#lib/duplicates.svelte.ts";
   import { count, formatBytes } from "#lib/format.ts";
   import { openedLine } from "#lib/opened.ts";
+  import { whyNotMarked } from "#lib/marks.svelte.ts";
   import type { At, Target } from "#lib/pick.ts";
   import type { ScanSummary } from "#lib/scan.ts";
   import MoreButton from "./MoreButton.svelte";
@@ -50,6 +51,8 @@
     else next.delete(path);
     search.chosen = next;
   }
+
+  const OWN = whyNotMarked({ refusal: null, personal: true });
 
   /** Every other copy is marked, so this one can't be. */
   const stays = (group: Twins, file: Twin) => isLast(group, file, search.chosen);
@@ -138,7 +141,7 @@
         <button
           type="button"
           class="btn"
-          title="У кожній групі лишає старішу копію, а ту, що в Завантаженнях чи на робочому столі, позначає. Особистого не позначає"
+          title="У кожній групі лишає старішу копію, а ту, що в Завантаженнях чи на робочому столі, позначає. Особистого позначити не можна"
           onclick={() => (search.chosen = spareCopies(groups))}
         >
           Позначити зайві
@@ -161,10 +164,10 @@
                   menu(group, file, { x: event.clientX, y: event.clientY });
                 }}
               >
-                <label title={stays(group, file) ? "Остання копія лишається" : file.path}>
+                <label title={file.personal ? OWN : stays(group, file) ? "Остання копія лишається" : file.path}>
                   <input
                     type="checkbox"
-                    disabled={stays(group, file)}
+                    disabled={file.personal || stays(group, file)}
                     checked={search.chosen.has(file.path)}
                     onchange={(e) => set(file.path, e.currentTarget.checked)}
                   />

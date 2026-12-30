@@ -953,7 +953,7 @@ const INSTALLER: Class = Class {
     what: "Інсталятор у Завантаженнях. Якщо програму вже встановлено, його можна прибрати.",
 };
 
-const UNKNOWN: Class = Class {
+pub(crate) const UNKNOWN: Class = Class {
     kind: Kind::Other,
     safety: Safety::Unknown,
     what: "Невідомо, що це.",
@@ -1115,7 +1115,7 @@ pub fn is_for_looking(name: &str) -> bool {
     })
 }
 
-fn extension_class(name: &str) -> Option<Class> {
+pub(crate) fn extension_class(name: &str) -> Option<Class> {
     let (_, extension) = name.rsplit_once('.')?;
     EXTENSIONS
         .iter()

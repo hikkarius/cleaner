@@ -39,7 +39,12 @@
   let found = $state<OldThings | null | undefined>(undefined);
   let message = $state("");
   const now = Date.now() / 1000;
-  let list = $derived(found?.things ?? []);
+  /** Smaller things free next to nothing, so they wait for a press. */
+  const WORTH = 10 * 1024 * 1024;
+  let small = $state(false);
+  let big = $derived((found?.things ?? []).filter((thing) => thing.bytes >= WORTH));
+  let list = $derived(small || big.length === 0 ? (found?.things ?? []) : big);
+  let less = $derived((found?.things.length ?? 0) - list.length);
 
   $effect(() => {
     const wanted = days;
@@ -94,7 +99,7 @@
     <p>Такого, що так довго не чіпали, більшого за 1 МБ, немає.</p>
   {:else}
     <ul class="card" inert={working}>
-      {#each found.things as old ([...old.folders, old.name].join("\\"))}
+      {#each list as old ([...old.folders, old.name].join("\\"))}
         <li
           oncontextmenu={(event) => {
             event.preventDefault();
@@ -115,7 +120,12 @@
         </li>
       {/each}
     </ul>
-    {#if found.hidden_count > 0}
+    {#if less > 0}
+      <div class="less" inert={working}>
+        <p class="quiet">Сховано {count(less + found.hidden_count, "річ", "речі", "речей")}, менших за 10 МБ.</p>
+        <button type="button" class="btn" onclick={() => (small = true)}>Показати дрібне</button>
+      </div>
+    {:else if found.hidden_count > 0}
       <p class="quiet">Показано найбільше. Ще {count(found.hidden_count, "річ", "речі", "речей")} меншого розміру.</p>
     {/if}
   {/if}
@@ -125,6 +135,12 @@
 <style>
   p {
     margin: 0;
+  }
+
+  .less {
+    display: flex;
+    align-items: center;
+    gap: 16px;
   }
 
   .message:empty {
