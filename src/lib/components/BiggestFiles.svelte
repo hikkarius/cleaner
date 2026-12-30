@@ -16,6 +16,7 @@
     root,
     categories,
     category = $bindable(),
+    all = $bindable(),
     onopen,
     removed,
     onmenu,
@@ -28,6 +29,8 @@
     categories: Category[];
     /** The group shown now; null shows them all. */
     category: Category | null;
+    /** Shown is also what is not theirs to clean, and what is small. */
+    all: boolean;
     onopen: (folders: string[]) => void;
     /** Goes up when something left the scan, so the list is read again. */
     removed: number;
@@ -41,8 +44,6 @@
 
   let found = $state.raw<Biggest | null>(null);
   let files = $derived(found?.files ?? null);
-  /** The person asked to see also what is not theirs to clean, and what is small. */
-  let all = $state(false);
   const now = Date.now() / 1000;
 
   function menu(file: FileHit, at: At) {

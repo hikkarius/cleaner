@@ -1,4 +1,13 @@
+<script module lang="ts">
+  type Sum = { count: number; bytes: number };
+  type Sums = { big: Sum | null; old: Sum | null; games: (Sum & { played: number | null }) | null };
+
+  /** The sums of a scan, so they are there at once when the person comes back. */
+  let kept: { scan: string; sums: Sums } | null = null;
+</script>
+
 <script lang="ts">
+  import { untrack } from "svelte";
   import { count, formatBytes } from "#lib/format.ts";
   import { loadBiggestFiles } from "#lib/scan.ts";
   import { formatAgo } from "#lib/opened.ts";
@@ -8,10 +17,13 @@
   import { MORE, SCREENS, type View } from "#lib/views.ts";
 
   let {
+    scan,
     spare,
     changed,
     onview,
   }: {
+    /** Which scan the sums are of. */
+    scan: string;
     /** What the copies of equal files take; null until they are looked for. */
     spare: number | null;
     /** Goes up when something left the scan or became personal, so the sums are counted again. */
@@ -19,10 +31,10 @@
     onview: (view: View) => void;
   } = $props();
 
-  type Sum = { count: number; bytes: number };
-  let big = $state<Sum | null>(null);
-  let old = $state<Sum | null>(null);
-  let games = $state<(Sum & { played: number | null }) | null>(null);
+  // The tiles are made anew for each scan.
+  const before = untrack(() => (kept?.scan === scan ? kept.sums : null));
+  const sums = $state<Sums>(before ?? { big: null, old: null, games: null });
+  kept = { scan: untrack(() => scan), sums };
 
   /** The same things as in the list behind the button, whether or not they can go from here. */
   const sum = (things: { bytes: number }[]): Sum => ({
@@ -33,7 +45,7 @@
   const things = (of: Sum | null) =>
     of?.count ? `${count(of.count, "річ", "речі", "речей")}, яких понад рік не чіпав` : "Понад рік не чіпав";
 
-  const played = (of: typeof games) => {
+  const played = (of: Sums["games"]) => {
     if (!of?.count) return "Скільки займають і коли запускав";
     const games = count(of.count, "гра", "гри", "ігор");
     if (of.played === null) return games;
@@ -44,19 +56,19 @@
     const all = found?.list ?? [];
     const own = all.filter((program) => program.is_game);
     const times = own.flatMap(({ started }) => started ?? []);
-    games = { count: own.length, bytes: sum(all).bytes, played: times.length > 0 ? Math.min(...times) : null };
+    sums.games = { count: own.length, bytes: sum(all).bytes, played: times.length > 0 ? Math.min(...times) : null };
   });
 
   $effect(() => {
     void changed;
-    void loadBiggestFiles(null, "", false).then(({ files }) => (big = sum(files)));
-    void loadOld(365).then((found) => (old = sum(found?.things ?? [])));
+    void loadBiggestFiles(null, "", false).then(({ files }) => (sums.big = sum(files)));
+    void loadOld(365).then((found) => (sums.old = sum(found?.things ?? [])));
   });
 
   let rows = $derived<{ view: Exclude<View, "home">; icon: string; what: string; bytes: number | null }[]>([
-    { view: "files", icon: "bars", what: files(big), bytes: big?.bytes ?? null },
-    { view: "old", icon: "clock", what: things(old), bytes: old?.bytes ?? null },
-    { view: "programs", icon: "game", what: played(games), bytes: games?.bytes ?? null },
+    { view: "files", icon: "bars", what: files(sums.big), bytes: sums.big?.bytes ?? null },
+    { view: "old", icon: "clock", what: things(sums.old), bytes: sums.old?.bytes ?? null },
+    { view: "programs", icon: "game", what: played(sums.games), bytes: sums.games?.bytes ?? null },
     {
       view: "twins",
       icon: "twins",

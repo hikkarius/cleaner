@@ -79,6 +79,8 @@
   /** How the map shows the drive: folders as tiles or lines, or the kinds of files. */
   let mapAs = $state<"tiles" | "list" | "kinds">("tiles");
   let category = $state<Category | null>(null);
+  /** The list of files shows also what is small or not to be touched. */
+  let everything = $state(false);
   let menu = $state<ItemMenu | null>(null);
   /** How many things, and how much, went to the Recycle Bin by hand since the scan. */
   let removed = $state(0);
@@ -205,6 +207,7 @@
       marks.old.turn(false);
     }
     category = null;
+    everything = false;
     view = wanted;
   }
 
@@ -217,6 +220,8 @@
   function openCategory(chosen: Category) {
     view = "files";
     category = chosen;
+    // The sum of the kind counts them all.
+    everything = true;
   }
 
   function openOnMap(folders: string[]) {
@@ -332,7 +337,7 @@
           {/if}
         </div>
       </div>
-      {#if summary}<HomeTiles spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />{/if}
+      {#if summary}<HomeTiles scan={`${root} ${scannedAt}`} spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />{/if}
       <footer>{@render scanned()}</footer>
     {:else if waiting}
       <p role="status">{waiting}</p>
@@ -359,6 +364,7 @@
         {root}
         categories={summary.categories.map((c) => c.category)}
         bind:category
+          bind:all={everything}
         {removed}
         onmenu={(target, at) => menu?.open(target, at)}
         onopen={openOnMap}
@@ -393,7 +399,7 @@
     {:else}
       <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
       {#if driveLetter(drive) === "C:" && !cleaning}
-        <LeftoversCard state={leftovers} fast={fast === true} />
+        <LeftoversCard state={leftovers} fast={fast === true} {root} />
       {/if}
     {/if}
   {/if}

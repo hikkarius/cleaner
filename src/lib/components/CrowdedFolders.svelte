@@ -43,9 +43,9 @@
 {:else if found === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else if found.length === 0}
-  <p>Папок, де було б понад 3000 дрібних файлів, немає.</p>
+  <p>Папок із понад 3000 дрібних файлів, які варто переглянути, немає.</p>
 {:else}
-  <p class="quiet">Пораховано файли, менші за 1 МБ. Програм і Windows у списку немає.</p>
+  <p class="quiet">Пораховано файли, менші за 1 МБ. Програм і Windows тут немає. Відкрий папку й глянь, чи вона ще потрібна.</p>
   <p role="status" class="quiet message">{message}</p>
   <ul class="card">
     {#each found as folder ([...folder.folders, folder.name].join("\\"))}
