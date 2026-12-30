@@ -473,6 +473,8 @@ pub struct Outcome {
     /// The same things by name, for the history; the window does not need them.
     #[serde(skip)]
     pub gone: Vec<Gone>,
+    /// Its time in the history, by which it can be put back; set once it is written down.
+    pub at: Option<u64>,
     /// Things left where they are, and why.
     pub left: Vec<Left>,
     /// Things never tried, because the person stopped the clean-up.

@@ -1,4 +1,4 @@
-import { answerWith, callsOf, expect, FILM, SPARE, test } from "./window.ts";
+import { answerWith, callsOf, NOW, expect, FILM, SPARE, test } from "./window.ts";
 
 const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Давно не відкривав", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
 
@@ -163,6 +163,10 @@ test("several files are marked and go together only after a yes", async ({ windo
     ],
   });
   await expect(window.getByRole("checkbox")).toHaveCount(0);
+
+  await window.getByRole("button", { name: "Повернути" }).click();
+  await expect(window.getByText("Повернуто: 2 речі, 13 ГБ")).toBeVisible();
+  expect((await callsOf(window, "put_back"))[0][1]).toEqual({ at: NOW });
 });
 
 test("old things are marked too, and personal ones are not", async ({ window }) => {
@@ -173,4 +177,44 @@ test("old things are marked too, and personal ones are not", async ({ window }) 
   await expect(window.getByText("Вибрано: 1 файл, 2 ГБ")).toBeVisible();
   await window.getByRole("button", { name: "Закінчити вибір" }).click();
   await expect(window.getByText("Вибрано:")).toBeHidden();
+});
+
+test("the keys of Windows Explorer mark, remove and end the marking", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await window.keyboard.press("Delete"); // nothing is marked, so nothing is asked
+  await window.getByRole("button", { name: "Вибрати кілька" }).click();
+  await window.keyboard.press("Control+a");
+  await expect(window.getByText("Вибрано: 2 файли")).toBeVisible();
+  await window.getByRole("searchbox").press("Delete"); // here it edits the words
+  await expect(window.getByRole("dialog")).toBeHidden();
+  await window.getByRole("checkbox", { name: "Позначити: Стрім.mp4" }).focus();
+  await window.keyboard.press("Delete");
+  await expect(window.getByRole("dialog")).toBeVisible();
+  await window.keyboard.press("Escape"); // closes only the question
+  await expect(window.getByText("Вибрано: 2 файли")).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(window.getByRole("checkbox")).toHaveCount(0);
+  expect(await callsOf(window, "recycle_marked")).toEqual([]);
+});
+
+test("a file opens from its menu", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await window.getByRole("button", { name: "Дії: Стрім.mp4" }).click();
+  await window.getByRole("menuitem", { name: "Відкрити файл" }).click();
+  expect((await callsOf(window, "open_file"))[0][1]).toEqual({ folders: ["Users", "a", "Videos"], name: "Стрім.mp4" });
+  await answerWith(window, "can_open", false); // a program, for example
+  await window.getByRole("button", { name: "Дії: Стрім.mp4" }).click();
+  await expect(window.getByRole("menuitem", { name: "Показати в Провіднику" })).toBeVisible();
+  await expect(window.getByRole("menuitem", { name: "Відкрити файл" })).toHaveCount(0);
+});
+
+test("a past clean-up goes back from the history while the Recycle Bin has it", async ({ window }) => {
+  await window.getByRole("navigation").getByRole("button", { name: "Історія" }).click();
+  await window.getByRole("button", { name: "Повернути" }).click();
+  await expect(window.getByText("Повернуто: 2 речі")).toBeVisible();
+  await answerWith(window, "still_in_bin", [[NOW - 600, 0]]);
+  await window.getByRole("navigation").getByRole("button", { name: "Огляд" }).click();
+  await window.getByRole("navigation").getByRole("button", { name: "Історія" }).click();
+  await expect(window.getByText(/1.?243 речі/)).toBeVisible();
+  await expect(window.getByRole("button", { name: "Повернути" })).toHaveCount(0);
 });

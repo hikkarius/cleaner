@@ -18,6 +18,7 @@ pub mod leftovers;
 pub mod opened;
 pub mod personal;
 pub mod pick;
+pub mod put_back;
 pub mod scan;
 pub mod stale;
 

@@ -15,6 +15,7 @@
   import type { At, Target } from "#lib/pick.ts";
   import type { ScanSummary } from "#lib/scan.ts";
   import MoreButton from "./MoreButton.svelte";
+  import PutBackButton from "./PutBackButton.svelte";
 
   let {
     search,
@@ -101,7 +102,10 @@
           <p class="quiet" title={items.slice(0, NAMES).map((i) => i.path).join("\n")}>Лишилось {items.length.toLocaleString("uk-UA")}: {reason}.</p>
         {/each}
       </div>
-      <button type="button" class="btn" onclick={openRecycleBin}>Відкрити Кошик</button>
+      <div class="buttons">
+        {#if outcome.at !== null}<PutBackButton at={outcome.at} />{/if}
+        <button type="button" class="btn" onclick={openRecycleBin}>Відкрити Кошик</button>
+      </div>
     </section>
   {/if}
 
@@ -244,6 +248,13 @@
     align-items: center;
     justify-content: space-between;
     gap: 16px;
+  }
+
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
   }
 
   .result {

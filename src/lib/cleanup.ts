@@ -33,6 +33,8 @@ type Left = { path: string; group: GroupName | null; bytes: number; why: Why };
 export type Outcome = {
   recycled: number;
   recycled_bytes: number;
+  /** Its time in the history, by which it can be put back; null when nothing went. */
+  at: number | null;
   left: Left[];
   /** Things never tried, because the person stopped the clean-up. */
   not_reached: number;

@@ -383,9 +383,15 @@ pub fn reveal(path: &str) -> bool {
     explorer(&format!("/select,\"{path}\""))
 }
 
-/// Opens the folder at `path` in Windows Explorer. `false` when Windows could not start Explorer.
+/// Opens the folder or the file at `path` as a double click in Windows Explorer would. `false` when it is
+/// no more there or Windows could not start Explorer. The caller has made sure that a file is
+/// [`crate::classify::is_for_looking`]. Explorer passes the file on to the person's own, so the program that
+/// shows it gets no administrator rights from this one.
 #[cfg(windows)]
-pub fn open_folder(path: &str) -> bool {
+pub fn open_there(path: &str) -> bool {
+    if !Path::new(path).exists() {
+        return false;
+    }
     explorer(&format!("\"{path}\""))
 }
 

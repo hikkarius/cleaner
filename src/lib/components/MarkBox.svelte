@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { whyNotMarked, type Marked, type Marks } from "#lib/marks.svelte.ts";
-  import type { Refusal } from "#lib/pick.ts";
+  import { whyNotMarked, type Markable, type Marks } from "#lib/marks.svelte.ts";
 
-  let { marks, thing }: { marks: Marks; thing: Marked & { refusal: Refusal | null; personal: unknown } } = $props();
+  let { marks, thing, list }: { marks: Marks; thing: Markable; list: Markable[] } = $props();
 
   let why = $derived(whyNotMarked(thing));
 </script>
@@ -13,7 +12,7 @@
     aria-label="Позначити: {thing.name}"
     disabled={why !== ""}
     checked={marks.has(thing)}
-    onchange={(event) => marks.set(thing, event.currentTarget.checked)}
+    onclick={(event) => marks.press(thing, list, event.shiftKey)}
   />
 </label>
 

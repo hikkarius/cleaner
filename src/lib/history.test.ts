@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-const { formatWhen, loadPast, things, times } = await import("./history");
+const { backLine, formatWhen, loadInBin, loadPast, putBack, things, times } = await import("./history");
 
 describe("loadPast", () => {
   it("returns null when it can't be read", async () => {
@@ -12,6 +12,31 @@ describe("loadPast", () => {
     await expect(loadPast()).resolves.toEqual(past);
     invoke.mockRejectedValueOnce("failed");
     await expect(loadPast()).resolves.toBeNull();
+  });
+});
+
+describe("putting back", () => {
+  const nothing = { count: 0, bytes: 0, missing: 0, taken: 0, failed: 0, unnamed: 0 };
+
+  it("asks by the time of the clean-up", async () => {
+    invoke.mockResolvedValueOnce(nothing);
+    await expect(putBack(7)).resolves.toEqual(nothing);
+    expect(invoke).toHaveBeenLastCalledWith("put_back", { at: 7 });
+    invoke.mockRejectedValueOnce("failed");
+    await expect(putBack(7)).resolves.toBeNull();
+  });
+
+  it("knows which clean-ups are still in the Recycle Bin", async () => {
+    invoke.mockResolvedValueOnce([[7, 3]]);
+    expect((await loadInBin()).get(7)).toBe(3);
+    invoke.mockRejectedValueOnce("failed");
+    expect((await loadInBin()).size).toBe(0);
+  });
+
+  it("says what is back and what is not", () => {
+    expect(backLine({ ...nothing, count: 2, bytes: 1024 ** 3 })).toMatch(/^Повернуто: 2 речі, 1 ГБ/);
+    expect(backLine({ ...nothing, missing: 1200, taken: 1 })).toMatch(/немає: 1\s200\. На старому місці/);
+    expect(backLine(null)).toContain("Не вдалося");
   });
 });
 

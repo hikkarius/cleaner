@@ -28,6 +28,22 @@ describe("marks", () => {
     expect(marks.things.map((t) => t.name)).toEqual(["b.mkv"]);
   });
 
+  it("marks a row of things with Shift, and all of them, but never what must stay", () => {
+    const marks = new Marks();
+    const free = (path: string) => ({ ...file(path), refusal: null, personal: null });
+    const game = { ...file("c"), refusal: "game" as const, personal: null };
+    const list = [free("a"), free("b"), game, free("d"), free("e")];
+    const names = () => marks.things.map((t) => t.name);
+    marks.press(list[3], list, true); // nothing was pressed before
+    expect(names()).toEqual(["d"]);
+    marks.press(list[1], list, true);
+    expect(names()).toEqual(["b", "d"]);
+    marks.press(list[1], list, false);
+    expect(names()).toEqual(["d"]);
+    marks.all(list);
+    expect(names().sort()).toEqual(["a", "b", "d", "e"]);
+  });
+
   it("keeps no marks once the marking ends", () => {
     const marks = new Marks();
     marks.turn(true);
@@ -50,7 +66,7 @@ describe("recycleMarked", () => {
 
   it("tells what went from what stayed and what was not reached", async () => {
     const left = [{ path: "C:\\Films\\b.mkv", group: null, bytes: 1, why: "busy" }];
-    invoke.mockResolvedValue({ outcome: { recycled: 1, recycled_bytes: 1, left, not_reached: 1 }, remaining: {} });
+    invoke.mockResolvedValue({ outcome: { recycled: 1, recycled_bytes: 1, at: 7, left, not_reached: 1 }, remaining: {} });
     const things = ["Films\\a.mkv", "Films\\b.mkv", "c.zip"].map((path) => file(path));
     expect((await recycleMarked("C:\\", things))?.gone).toEqual(["Films\\a.mkv"]);
     expect(invoke).toHaveBeenCalledWith("recycle_marked", {

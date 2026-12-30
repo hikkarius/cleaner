@@ -39,6 +39,7 @@
   let found = $state<OldThings | null | undefined>(undefined);
   let message = $state("");
   const now = Date.now() / 1000;
+  let list = $derived(found?.things ?? []);
 
   $effect(() => {
     const wanted = days;
@@ -100,7 +101,7 @@
             menu(old, { x: event.clientX, y: event.clientY });
           }}
         >
-          {#if marks.on}<MarkBox {marks} thing={old} />{/if}
+          {#if marks.on}<MarkBox {marks} thing={old} {list} />{/if}
           <span class="icon"><Icon name={old.is_folder ? "folder" : "file"} /></span>
           <span class="text">
             <span class="name" title={old.name}>{old.name}{#if old.personal}<span class="own">особисте</span>{/if}</span>
@@ -119,7 +120,7 @@
     {/if}
   {/if}
 {/if}
-<MarkedBar {root} {marks} {onmoved} bind:working />
+<MarkedBar {root} {marks} {list} {onmoved} bind:working />
 
 <style>
   p {

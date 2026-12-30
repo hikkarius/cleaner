@@ -26,8 +26,10 @@ pub struct Record {
     pub biggest: Vec<Gone>,
 }
 
-/// How many paths one clean-up keeps: a big one moves thousands of small files.
-const KEPT_NAMES: usize = 50;
+/// How many paths one clean-up keeps, so that they can be put back.
+const KEPT_NAMES: usize = 10_000;
+/// How many of them the window gets.
+const SHOWN_NAMES: usize = 50;
 /// How many clean-ups the window gets, newest first.
 const SHOWN: usize = 200;
 
@@ -79,23 +81,38 @@ pub(crate) fn add_line(file: &Path, what: &impl Serialize) -> io::Result<()> {
         .write_all(line.as_bytes())
 }
 
-/// Everything in `file`; an empty past when there is no file yet. Lines it can't read are passed over.
-pub fn read(file: &Path) -> Past {
+/// Every clean-up in `file`, newest first. Lines it can't read are passed over.
+fn all(file: &Path) -> Vec<Record> {
     let text = fs::read(file).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
-    let mut past = Past::default();
-    for record in text
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<Record>(line).ok())
-    {
-        past.bytes += record.bytes;
-        past.times += 1;
-        if past.records.len() < SHOWN {
-            past.records.push(record);
-        }
+    let lines = text.lines().rev();
+    lines
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// What `file` holds, for the window; an empty past when there is no file yet.
+pub fn read(file: &Path) -> Past {
+    let records = all(file);
+    Past {
+        bytes: records.iter().map(|r| r.bytes).sum(),
+        times: records.len() as u64,
+        records: records
+            .into_iter()
+            .take(SHOWN)
+            .map(|mut record| {
+                record.biggest.truncate(SHOWN_NAMES);
+                record
+            })
+            .collect(),
     }
-    past
+}
+
+/// The clean-ups that the window shows, newest first, with all the paths they keep.
+pub fn full(file: &Path) -> Vec<Record> {
+    let mut records = all(file);
+    records.truncate(SHOWN);
+    records
 }
 
 #[cfg(test)]
@@ -112,11 +129,22 @@ mod tests {
     #[test]
     fn a_record_keeps_the_biggest_names_and_the_whole_sum() {
         assert_eq!(Record::new(1, vec![]), None);
-        let all: Vec<Gone> = (0..60).map(|n| gone(&format!("f{n}"), n)).collect();
+        let count = KEPT_NAMES as u64 + 10;
+        let all: Vec<Gone> = (0..count).map(|n| gone(&format!("f{n}"), n)).collect();
         let record = Record::new(7, all).expect("something went");
-        assert_eq!((record.at, record.count, record.bytes), (7, 60, 1770));
+        let sum = count * (count - 1) / 2;
+        assert_eq!((record.at, record.count, record.bytes), (7, count, sum));
         assert_eq!(record.biggest.len(), KEPT_NAMES);
-        assert_eq!(record.biggest[0], gone("f59", 59));
+        assert_eq!(record.biggest[0].bytes, count - 1);
+        // The window gets only the first of them.
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("history.jsonl");
+        add(&file, &record).expect("adds");
+        assert_eq!(
+            read(&file).records[0].biggest,
+            record.biggest[..SHOWN_NAMES]
+        );
+        assert_eq!(full(&file), [record]);
     }
 
     #[test]

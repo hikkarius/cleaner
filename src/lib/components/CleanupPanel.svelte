@@ -19,6 +19,7 @@
     type NoOffer,
     type Outcome,
   } from "#lib/cleanup.ts";
+  import PutBackButton from "./PutBackButton.svelte";
 
   let {
     offer,
@@ -121,6 +122,7 @@
     {/if}
     <div class="actions start">
       <button type="button" class="btn primary" onclick={openBin}>Відкрити Кошик</button>
+      {#if outcome.at !== null}<PutBackButton at={outcome.at} />{/if}
       <button type="button" class="btn" onclick={onrescan}>Сканувати ще раз</button>
     </div>
     {#if binFailed}

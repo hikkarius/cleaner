@@ -46,10 +46,12 @@
     onmenu({ folders, name, is_folder: false, bytes, refusal, what: file.class.what }, at);
   }
 
+  let list = $derived((files ?? []).map((file) => ({ ...file, is_folder: false })));
+
   /** While things are marked, the whole row marks; otherwise it opens the folder. */
-  function press(file: FileHit) {
+  function press(file: FileHit, range: boolean) {
     if (!marks.on) onopen(file.folders);
-    else if (!whyNotMarked(file)) marks.set({ ...file, is_folder: false }, !marks.has(file));
+    else marks.press({ ...file, is_folder: false }, list, range);
   }
 
   let named = $state("");
@@ -89,8 +91,8 @@
           menu(file, { x: event.clientX, y: event.clientY });
         }}
       >
-        {#if marks.on}<MarkBox {marks} thing={{ ...file, is_folder: false }} />{/if}
-        <button type="button" class="row" onclick={() => press(file)} title={marks.on ? whyNotMarked(file) || "Позначити" : "Відкрити папку цього файлу"}>
+        {#if marks.on}<MarkBox {marks} thing={{ ...file, is_folder: false }} {list} />{/if}
+        <button type="button" class="row" onclick={(event) => press(file, event.shiftKey)} title={marks.on ? whyNotMarked(file) || "Позначити" : "Відкрити папку цього файлу"}>
           <span class="text">
             <span class="name">{file.name}</span>
             <span class="where">{joinPath(root, file.folders)}{openedLine(file.opened, file.modified, now) ? ` · ${openedLine(file.opened, file.modified, now)}` : ""}</span>
@@ -106,7 +108,7 @@
     {/each}
   </ol>
 {/if}
-<MarkedBar {root} {marks} {onmoved} bind:working />
+<MarkedBar {root} {marks} {list} {onmoved} bind:working />
 
 <style>
   input {

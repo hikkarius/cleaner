@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { count } from "./format";
+import { count, formatBytes } from "./format";
 
 type PastCleanup = {
   /** Seconds since 1970. */
@@ -20,6 +20,52 @@ export async function loadPast(): Promise<Past | null> {
   } catch {
     return null;
   }
+}
+
+/** What came of putting a clean-up back, as the Rust core's `put_back::PutBack`. */
+export type PutBack = {
+  count: number;
+  bytes: number;
+  /** No more in the Recycle Bin. */
+  missing: number;
+  /** Something is at their place already. */
+  taken: number;
+  failed: number;
+  /** Their names were not kept. */
+  unnamed: number;
+};
+
+/** Puts the things of the clean-up written down at `at` back from the Recycle Bin; null if it could not run. */
+export async function putBack(at: number): Promise<PutBack | null> {
+  try {
+    return await invoke<PutBack>("put_back", { at });
+  } catch {
+    return null;
+  }
+}
+
+/** How many things of each past clean-up, by its time, are still in the Recycle Bin. */
+export async function loadInBin(): Promise<Map<number, number>> {
+  try {
+    return new Map(await invoke<[number, number][]>("still_in_bin"));
+  } catch {
+    return new Map();
+  }
+}
+
+/** What to tell the person once things are back, in words. */
+export function backLine(done: PutBack | null): string {
+  if (!done) return "Не вдалося повернути. Спробуй через Кошик.";
+  const n = (number: number) => number.toLocaleString("uk-UA");
+  return [
+    done.count > 0 ? `Повернуто: ${things(done.count)}, ${formatBytes(done.bytes)}. У списках з'явиться після нового сканування.` : "",
+    done.missing > 0 ? `У Кошику вже немає: ${n(done.missing)}.` : "",
+    done.taken > 0 ? `На старому місці вже є щось із такою назвою: ${n(done.taken)}. Лишилось у Кошику.` : "",
+    done.failed > 0 ? `Windows не дала повернути: ${n(done.failed)}.` : "",
+    done.unnamed > 0 ? `Назви ще ${n(done.unnamed)} не збереглися, їх шукай у Кошику.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** "сьогодні, 14:05", "вчора, 9:30" or "12 бер. 2026 р., 14:05". */

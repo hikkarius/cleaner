@@ -1104,6 +1104,17 @@ fn deepest_name(path: &[String], is_folder: bool) -> Option<(usize, Class)> {
         })
 }
 
+/// Whether the file called `name` only shows something when opened: a video, a sound, a picture or a
+/// document, and never a program.
+pub fn is_for_looking(name: &str) -> bool {
+    extension_class(name).is_some_and(|class| {
+        matches!(
+            class.kind,
+            Kind::Video | Kind::Music | Kind::Pictures | Kind::Documents
+        )
+    })
+}
+
 fn extension_class(name: &str) -> Option<Class> {
     let (_, extension) = name.rsplit_once('.')?;
     EXTENSIONS
@@ -1126,6 +1137,16 @@ mod tests {
 
     fn folder(path: &str) -> Class {
         classify(&at(path), true)
+    }
+
+    #[test]
+    fn programs_are_not_for_looking() {
+        for name in ["a.MP4", "Звіт.docx", "b.jpg", "c.flac"] {
+            assert!(is_for_looking(name), "{name}");
+        }
+        for name in ["setup.exe", "a.bat", "a.mp4.lnk", "a.zip", "mp4", "a.js"] {
+            assert!(!is_for_looking(name), "{name}");
+        }
     }
 
     #[test]

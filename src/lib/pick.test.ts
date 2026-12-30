@@ -13,8 +13,8 @@ const film = { folders: ["Films"], name: "a.mkv", is_folder: false, bytes: 5, re
 describe("recycleEntry", () => {
   it("names the thing by its place in the scan and returns what remains", async () => {
     const remaining = { bytes: 1, in_cloud: 0, file_count: 1, folder_count: 0, categories: [] };
-    invoke.mockResolvedValue(remaining);
-    await expect(recycleEntry(film, false)).resolves.toEqual(remaining);
+    invoke.mockResolvedValue({ at: 7, remaining });
+    await expect(recycleEntry(film, false)).resolves.toEqual({ at: 7, remaining });
     expect(invoke).toHaveBeenCalledWith("recycle_entry", { folders: ["Films"], name: "a.mkv", reviewed: false });
   });
 
