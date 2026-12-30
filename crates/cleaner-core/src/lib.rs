@@ -15,6 +15,7 @@ pub mod fast_scan;
 mod guess;
 pub mod history;
 pub mod in_use;
+pub mod kept;
 pub mod leftovers;
 pub mod opened;
 pub mod personal;

@@ -9,6 +9,34 @@ export async function loadFastMode(): Promise<boolean | null> {
   }
 }
 
+/** The drive the program was started again to scan at once; null when the person opened it. */
+export async function askedToScan(): Promise<string | null> {
+  try {
+    return await invoke<string | null>("asked_to_scan");
+  } catch {
+    return null;
+  }
+}
+
+const KEY = "fast-mode";
+
+/** Whether the person turned the fast mode on, so each new scan asks for administrator rights. */
+export function wantsFast(): boolean {
+  try {
+    return localStorage.getItem(KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+export function keepFast(on: boolean): void {
+  try {
+    localStorage.setItem(KEY, on ? "on" : "off");
+  } catch {
+    // Not remembered: the next start is an ordinary one.
+  }
+}
+
 /** What went wrong when asking for administrator rights. */
 type RestartFailure = "declined" | "failed";
 
@@ -18,12 +46,12 @@ const MESSAGES: Record<RestartFailure, string> = {
 };
 
 /**
- * Starts the program again with administrator rights; Windows asks first. On success this window
+ * Starts the program again with administrator rights, to scan `root`; Windows asks first. On success this window
  * closes and the new one opens, so there is nothing to return. Otherwise returns what to tell the person.
  */
-export async function restartAsAdmin(): Promise<string | null> {
+export async function restartAsAdmin(root: string): Promise<string | null> {
   try {
-    await invoke("restart_as_admin");
+    await invoke("restart_as_admin", { root });
     return null;
   } catch (error) {
     return error === "declined" ? MESSAGES.declined : MESSAGES.failed;

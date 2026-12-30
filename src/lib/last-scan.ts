@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { CATEGORIES } from "./categories";
 import type { ScanProgress, ScanSummary } from "./scan";
 
@@ -21,6 +22,15 @@ export function savedScan(root: string): LastScan | null {
     const saved = JSON.parse(localStorage.getItem(key(root)) ?? "null") as LastScan | null;
     const known = saved && saved.at > 0 && saved.summary.categories.every((c) => c.category in CATEGORIES && c.bytes >= 0);
     return known ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Takes up the last scan of the drive, folders and all, if it is recent; null when it must be scanned anew. */
+export async function openKeptScan(root: string): Promise<LastScan | null> {
+  try {
+    return await invoke<LastScan | null>("open_kept_scan", { root });
   } catch {
     return null;
   }

@@ -3,8 +3,8 @@
 </script>
 
 <script lang="ts">
-  import { openRecycleBin } from "#lib/cleanup.ts";
   import { chooseTheme, savedTheme } from "#lib/theme.ts";
+  import BinButton from "./BinButton.svelte";
   import FastMode from "./FastMode.svelte";
   import Icon from "./Icon.svelte";
 
@@ -12,19 +12,25 @@
     view,
     fast,
     busy,
+    root,
     newer,
     onview,
     onupdate,
+    onsimple,
   }: {
     view: View;
     /** Whether the program has administrator rights; null outside the Tauri window. */
     fast: boolean | null;
     /** Files are moving to the Recycle Bin, so the person must not leave the screen. */
     busy: boolean;
+    /** The drive on screen. */
+    root: string;
     /** A newer version to offer, if any. */
     newer: string | null;
     onview: (view: View) => void;
     onupdate: (version: string) => void;
+    /** The person wants the simple version. */
+    onsimple: () => void;
   } = $props();
 
   const VIEWS: { view: View; label: string; icon: string }[] = [
@@ -39,15 +45,10 @@
   ];
 
   let theme = $state(savedTheme());
-  let binFailed = $state(false);
 
   function switchTheme() {
     theme = theme === "dark" ? "light" : "dark";
     chooseTheme(theme);
-  }
-
-  async function openBin() {
-    binFailed = !(await openRecycleBin());
   }
 </script>
 
@@ -69,14 +70,14 @@
       <Icon name="update" />Оновити до {newer}
     </button>
   {/if}
+  <button type="button" class="item" disabled={busy} onclick={onsimple}><Icon name="home" />Проста версія</button>
   <button type="button" class="item" onclick={switchTheme}>
     <Icon name={theme === "dark" ? "sun" : "moon"} />{theme === "dark" ? "Світла тема" : "Темна тема"}
   </button>
   {#if fast !== null}
-    <FastMode enabled={fast} {busy} />
+    <FastMode elevated={fast} {busy} {root} />
   {/if}
-  <button type="button" class="item" onclick={openBin}><Icon name="bin" />Відкрити Кошик</button>
-  <p role="status" class="quiet">{binFailed ? "Windows не відкрила Кошик." : ""}</p>
+  <BinButton class="item" />
 </nav>
 
 <style>
@@ -139,7 +140,7 @@
     flex: 1;
   }
 
-  .quiet {
+  nav :global(.quiet) {
     padding: 0 12px;
   }
 </style>

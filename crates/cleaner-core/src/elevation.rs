@@ -36,15 +36,33 @@ pub fn runs_as_signed_in_person() -> bool {
     }
 }
 
-/// Starts this program again with administrator rights; Windows asks the person first. On `Ok` the
-/// new copy is starting and this one should close.
-pub fn relaunch_elevated() -> Result<(), RelaunchError> {
+/// How a copy started by [`relaunch_elevated`] is told which drive to scan: `--scan=C`.
+const SCAN: &str = "--scan=";
+
+/// The drive this copy was started to scan, `C:\\`; `None` when the person opened the program.
+pub fn drive_to_scan(args: impl Iterator<Item = String>) -> Option<String> {
+    args.filter_map(|arg| arg.strip_prefix(SCAN).and_then(root_of))
+        .next()
+}
+
+/// `C:\\` for text that begins with a drive's letter.
+fn root_of(text: &str) -> Option<String> {
+    let letter = text.chars().next().filter(char::is_ascii_alphabetic)?;
+    Some(format!("{}:\\", letter.to_ascii_uppercase()))
+}
+
+/// Starts this program again with administrator rights, to scan the drive `root` at once; Windows asks the
+/// person first. On `Ok` the new copy is starting and this one should close.
+pub fn relaunch_elevated(root: &str) -> Result<(), RelaunchError> {
+    let root = root_of(root).ok_or(RelaunchError::Failed)?;
+    let args = format!("{SCAN}{}", &root[..1]);
     #[cfg(windows)]
     {
-        win::relaunch_elevated()
+        win::relaunch_elevated(&args)
     }
     #[cfg(not(windows))]
     {
+        let _ = args;
         Err(RelaunchError::Failed)
     }
 }
@@ -134,17 +152,19 @@ mod win {
         name
     }
 
-    pub(super) fn relaunch_elevated() -> Result<(), RelaunchError> {
+    pub(super) fn relaunch_elevated(args: &str) -> Result<(), RelaunchError> {
         let exe = std::env::current_exe().map_err(|_| RelaunchError::Failed)?;
         let file: Vec<u16> = exe.as_os_str().encode_wide().chain(once(0)).collect();
+        let args: Vec<u16> = args.encode_utf16().chain(once(0)).collect();
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
             lpVerb: w!("runas"),
             lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(args.as_ptr()),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
-        // SAFETY: `info` is filled as ShellExecuteExW needs, and `file` outlives the call.
+        // SAFETY: `info` is filled as ShellExecuteExW needs, and `file` and `args` outlive the call.
         match unsafe { ShellExecuteExW(&mut info) } {
             Ok(()) => Ok(()),
             Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => {
@@ -163,7 +183,18 @@ mod tests {
     #[test]
     fn has_no_rights_to_ask_for_outside_windows() {
         assert!(!is_elevated());
-        assert_eq!(relaunch_elevated(), Err(RelaunchError::Failed));
+        assert_eq!(relaunch_elevated(r"C:\"), Err(RelaunchError::Failed));
+    }
+
+    #[test]
+    fn the_new_copy_knows_what_to_scan() {
+        let started = |args: &[&str]| drive_to_scan(args.iter().map(|arg| arg.to_string()));
+        assert_eq!(
+            started(&["cleaner.exe", "--scan=d"]).as_deref(),
+            Some("D:\\")
+        );
+        assert_eq!(started(&["cleaner.exe"]), None);
+        assert_eq!(started(&["cleaner.exe", "--scan=", "--scan=1"]), None);
     }
 
     #[cfg(windows)]

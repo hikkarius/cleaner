@@ -5,6 +5,7 @@ const PORT = 4173;
 /** The built screens in a browser, with a stand-in for the Rust side (`e2e/window.ts`). */
 export default defineConfig({
   testDir: "e2e",
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: "list",
   use: {
