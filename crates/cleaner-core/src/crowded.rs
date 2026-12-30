@@ -97,7 +97,7 @@ fn look(
     let is_profile = base
         .profile
         .is_some_and(|own| own.eq_ignore_ascii_case(&path));
-    if is_profile || matches!(refusal, Some(Refusal::HoldsProgram | Refusal::Project)) {
+    if hopeless || is_profile || matches!(refusal, Some(Refusal::HoldsProgram | Refusal::Project)) {
         return (0, 0);
     }
     if count < CROWD {
