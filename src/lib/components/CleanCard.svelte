@@ -7,10 +7,13 @@
   let {
     offer,
     onclean,
+    plain = false,
   }: {
     /** What can be cleaned, or why not; undefined while it is being looked for. */
     offer: CleanupOffer | NoOffer | null | undefined;
     onclean: () => void;
+    /** Beside the drive's ring: bigger, one under another, without a frame. */
+    plain?: boolean;
   } = $props();
 
   let ready = $derived(offer && typeof offer === "object" ? offer : null);
@@ -18,7 +21,7 @@
 </script>
 
 {#if offer === "rescan"}
-  <section class="hero card">
+  <section class={["hero", plain ? "plain" : "card"]}>
     <span class="icon"><Icon name="spark" /></span>
     <div class="text">
       <h2>Прибрано в Кошик</h2>
@@ -26,7 +29,7 @@
     </div>
   </section>
 {:else if found.safe > 0 || found.review > 0}
-  <section class="hero card">
+  <section class={["hero", plain ? "plain" : "card"]}>
     <span class="icon"><Icon name="spark" /></span>
     <div class="text">
       {#if found.safe > 0}
@@ -47,7 +50,7 @@
   </section>
 {:else}
   <!-- Keeps the place, so what is below does not jump under the pointer. -->
-  <section class="hero card" aria-busy={offer === undefined}>
+  <section class={["hero", plain ? "plain" : "card"]} aria-busy={offer === undefined}>
     <span class="icon"><Icon name="spark" /></span>
     <div class="text">
       {#if offer === undefined}
@@ -76,6 +79,34 @@
     padding: 10px 20px;
     background: var(--hero);
     border-color: var(--hero-border);
+  }
+
+  .plain {
+    flex: 1;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+    padding: 0;
+    background: none;
+  }
+
+  .plain .icon {
+    display: none;
+  }
+
+  .plain .text {
+    flex: none;
+    max-width: 420px;
+  }
+
+  .plain h2 {
+    margin-bottom: 6px;
+    font-size: 28px;
+    line-height: 1.2;
+  }
+
+  .plain p {
+    font-size: 15px;
   }
 
   .text {

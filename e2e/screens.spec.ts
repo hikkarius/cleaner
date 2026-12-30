@@ -1,6 +1,22 @@
 import { ANSWERS, answerWith, callsOf, NOW, expect, FILM, SPARE, test } from "./window.ts";
+import type { Page } from "@playwright/test";
 
-const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Давно не відкривав", "Ігри й програми", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
+/** The tabs of the full version's menu, by its lines. */
+const MENU: Record<string, string[]> = {
+  "Огляд": [],
+  "Що займає місце": ["Карта", "Великі файли", "Багато дрібних", "Ігри й програми"],
+  "Прибирання": ["Можна прибрати", "Давно не відкривав", "Однакові файли"],
+  "Особисте": [],
+  "Історія": [],
+  "Налаштування": [],
+};
+
+/** Opens a screen of the full version as the person does: the menu, then the tab. */
+async function open(window: Page, name: string) {
+  const line = Object.entries(MENU).find(([, tabs]) => tabs.includes(name))?.[0] ?? name;
+  await window.getByRole("navigation").getByRole("button", { name: line }).click();
+  if (line !== name) await window.getByRole("group", { name: "Вкладки" }).getByRole("button", { name }).click();
+}
 
 for (const theme of ["dark", "light"]) {
   // The smallest window the program allows, and a big screen.
@@ -10,9 +26,12 @@ for (const theme of ["dark", "light"]) {
   ]) {
     test(`every screen fits ${width}×${height}, ${theme}`, async ({ window }) => {
       await window.setViewportSize({ width, height });
-      if (theme === "light") await window.getByRole("button", { name: "Світла тема" }).click();
-      for (const name of VIEWS) {
-        await window.getByRole("navigation").getByRole("button", { name }).click();
+      if (theme === "light") {
+        await open(window, "Налаштування");
+        await window.getByRole("button", { name: "Світла" }).click();
+      }
+      for (const name of Object.entries(MENU).flatMap(([line, tabs]) => (tabs.length > 0 ? tabs : [line]))) {
+        await open(window, name);
         await expect(window.getByRole("heading").first()).toBeVisible();
         const over = await window.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         expect(over, `${name} is wider than the window`).toBeLessThanOrEqual(0);
@@ -22,7 +41,7 @@ for (const theme of ["dark", "light"]) {
 }
 
 test("nothing goes to the Recycle Bin before the person confirms", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Можна прибрати" }).click();
+  await open(window, "Можна прибрати");
   await expect(window.getByRole("region", { name: "Це краще прибрати в самих програмах" })).toContainText("Spotify");
   await window.getByRole("button", { name: "Прибрати…" }).click();
   const dialog = window.getByRole("dialog");
@@ -40,7 +59,7 @@ test("nothing goes to the Recycle Bin before the person confirms", async ({ wind
 });
 
 test("one copy of equal files always stays", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Однакові файли" }).click();
+  await open(window, "Однакові файли");
   await window.getByRole("button", { name: "Шукати однакові файли" }).click();
   const spare = window.getByRole("checkbox", { name: SPARE });
   const film = window.getByRole("checkbox", { name: FILM });
@@ -57,14 +76,14 @@ test("one copy of equal files always stays", async ({ window }) => {
 });
 
 test("a part of Windows can't be picked, and the menu says so", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Карта диска" }).click();
+  await open(window, "Карта");
   await window.getByRole("button", { name: "Windows", exact: false }).first().click({ button: "right" });
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
   await expect(window.getByRole("menuitem", { name: "Показати в Провіднику" })).toBeEnabled();
 });
 
 test("personal folders open, change their theme and are never moved unseen", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Особисте" }).click();
+  await open(window, "Особисте");
   await expect(window.getByText("OneDrive › Робочий стіл")).toBeVisible();
   await window.getByRole("button", { name: "Відкрити папку Курсова" }).click();
   expect((await callsOf(window, "open_folder"))[0][1]).toEqual({ folders: ["Users", "a", "Documents"], name: "Курсова" });
@@ -90,14 +109,14 @@ test("personal folders open, change their theme and are never moved unseen", asy
 });
 
 test("a folder is added to the personal ones", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Особисте" }).click();
+  await open(window, "Особисте");
   await window.getByRole("button", { name: "Додати папку до особистого" }).click();
   await expect(window.getByText("Додано: Репетиторство")).toBeVisible();
   expect((await callsOf(window, "add_personal"))[0][1]).toEqual({ folders: ["Users", "a", "Downloads", "Уроки"] });
 });
 
 test("what was not opened for long is looked for by age", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Давно не відкривав" }).click();
+  await open(window, "Давно не відкривав");
   await expect(window.getByText("пам'ятає відкриття лише з")).toBeVisible();
   await window.getByRole("button", { name: "Пів року" }).click();
   await expect(window.getByText("Дата приблизна")).toBeVisible();
@@ -109,7 +128,7 @@ test("what was not opened for long is looked for by age", async ({ window }) => 
 });
 
 test("games and programs tell when they were started, and are removed where they belong", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Ігри й програми" }).click();
+  await open(window, "Ігри й програми");
   const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
   await expect(row("The Witcher")).toContainText("Востаннє грав 2 р. тому, за даними Steam");
   await expect(row("Гра без Steam")).toContainText("Коли запускав, Windows не знає");
@@ -123,19 +142,19 @@ test("games and programs tell when they were started, and are removed where they
   await window.getByRole("button", { name: "Відкрити в Параметрах: Відеоредактор" }).click();
   expect((await callsOf(window, "open_remover")).map(([, args]) => args)).toEqual([{ steam: 570 }, { steam: null }]);
 
-  await window.getByRole("button", { name: "Дії: Dota 2" }).click();
+  await row("Dota 2").click({ button: "right" });
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
 });
 
 test("files are looked for by name", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await open(window, "Великі файли");
   await window.getByRole("searchbox").fill("стрім");
   await expect(window.getByText("Стрім.mp4")).toBeVisible();
   expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toEqual({ only: null, named: "стрім", all: false });
 });
 
 test("what is not to be touched is hidden until asked for", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await open(window, "Великі файли");
   await expect(window.getByText("14 файлів на 80 ГБ, і все менше за 1 ГБ")).toBeVisible();
   await window.getByRole("button", { name: "Показати все" }).click();
   await expect(window.getByRole("button", { name: "Сховати зайве" })).toBeVisible();
@@ -150,15 +169,14 @@ test("a personal copy can't be marked among equal files", async ({ window }) => 
     spare_bytes: 5, hidden_groups: 0,
     groups: [{ bytes: 5, files: [file("C:\\own.pdf", false, true), file("C:\\copy.pdf", true, false)] }],
   });
-  await window.getByRole("navigation").getByRole("button", { name: "Однакові файли" }).click();
+  await open(window, "Однакові файли");
   await window.getByRole("button", { name: "Шукати однакові файли" }).click();
   await expect(window.getByRole("checkbox", { name: "own.pdf" })).toBeDisabled();
   await expect(window.getByRole("checkbox", { name: "copy.pdf" })).toBeEnabled();
 });
 
 test("folders with thousands of small files are listed and open", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
-  await window.getByRole("button", { name: "Багато дрібних" }).click();
+  await open(window, "Багато дрібних");
   await expect(window.getByText("дрібних файлів")).toBeVisible();
   await window.getByRole("button", { name: "Відкрити: Іконки" }).click();
   expect((await callsOf(window, "open_folder"))[0][1]).toEqual({ folders: ["Users", "a", "Pictures"], name: "Іконки" });
@@ -173,12 +191,12 @@ test("what grew since an earlier scan is on the first screen and opens", async (
   await card.getByRole("button", { name: "Усі зміни (4)" }).click();
   await expect(card).toContainText("Counter-Strike 2");
   await card.getByRole("button", { name: "Videos" }).click();
-  await expect(window.getByRole("heading", { name: "Карта диска" })).toBeVisible();
+  await expect(window.getByRole("heading", { name: "Що займає місце" })).toBeVisible();
   expect((await callsOf(window, "folder_entries")).at(-1)?.[1]).toEqual({ path: ["Users", "a", "Videos"] });
 });
 
 test("several files are marked and go together only after a yes", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await open(window, "Великі файли");
   const box = (name: string) => window.getByRole("checkbox", { name: `Позначити: ${name}` });
   await expect(window.getByRole("checkbox")).toHaveCount(0);
   await window.getByRole("button", { name: "Вибрати кілька" }).click();
@@ -213,7 +231,7 @@ test("several files are marked and go together only after a yes", async ({ windo
 });
 
 test("old things are marked too, and personal ones are not", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Давно не відкривав" }).click();
+  await open(window, "Давно не відкривав");
   await window.getByRole("button", { name: "Вибрати кілька" }).click();
   await expect(window.getByRole("checkbox", { name: "Позначити: Весілля 2023.mp4" })).toBeDisabled();
   await window.getByRole("checkbox", { name: "Позначити: film.mkv" }).check();
@@ -223,7 +241,7 @@ test("old things are marked too, and personal ones are not", async ({ window }) 
 });
 
 test("the keys of Windows Explorer mark, remove and end the marking", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await open(window, "Великі файли");
   await window.keyboard.press("Delete"); // nothing is marked, so nothing is asked
   await window.getByRole("button", { name: "Вибрати кілька" }).click();
   await window.keyboard.press("Control+a");
@@ -241,7 +259,7 @@ test("the keys of Windows Explorer mark, remove and end the marking", async ({ w
 });
 
 test("a file opens from its menu", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Найбільше" }).click();
+  await open(window, "Великі файли");
   await window.getByRole("button", { name: "Дії: Стрім.mp4" }).click();
   await window.getByRole("menuitem", { name: "Відкрити файл" }).click();
   expect((await callsOf(window, "open_file"))[0][1]).toEqual({ folders: ["Users", "a", "Videos"], name: "Стрім.mp4" });
@@ -252,12 +270,12 @@ test("a file opens from its menu", async ({ window }) => {
 });
 
 test("a past clean-up goes back from the history while the Recycle Bin has it", async ({ window }) => {
-  await window.getByRole("navigation").getByRole("button", { name: "Історія" }).click();
+  await open(window, "Історія");
   await window.getByRole("button", { name: "Повернути" }).click();
   await expect(window.getByText("Повернуто: 2 речі")).toBeVisible();
   await answerWith(window, "still_in_bin", [[NOW - 600, 0]]);
-  await window.getByRole("navigation").getByRole("button", { name: "Огляд" }).click();
-  await window.getByRole("navigation").getByRole("button", { name: "Історія" }).click();
+  await open(window, "Огляд");
+  await open(window, "Історія");
   await expect(window.getByText(/1.?243 речі/)).toBeVisible();
   await expect(window.getByRole("button", { name: "Повернути" })).toHaveCount(0);
 });
@@ -289,13 +307,18 @@ test.describe("with the fast mode turned on before", () => {
   test.use({ opened: { kept: { "fast-mode": "on" }, answers: { restart_as_admin: { error: "declined" } } } });
 
   test("a new scan asks for the rights once, and goes on without them", async ({ window }) => {
-    await expect(window.getByRole("button", { name: "Швидкий режим увімкнено" })).toBeVisible();
     await window.getByRole("button", { name: "Сканувати знову" }).click();
     await expect.poll(async () => (await callsOf(window, "start_scan")).length).toBe(2);
     expect((await callsOf(window, "restart_as_admin")).map(([, args]) => args)).toEqual([{ root: "C:\\" }]);
-    await window.getByRole("button", { name: "Швидкий режим увімкнено" }).click();
-    await window.getByRole("dialog").getByRole("button", { name: "Вимкнути" }).click();
-    await expect(window.getByRole("button", { name: "Швидкий режим", exact: true })).toBeVisible();
+    await open(window, "Налаштування");
+    const fast = window.getByRole("group", { name: "Швидкий режим" });
+    await expect(fast.getByRole("button", { name: "Увімкнено" })).toHaveAttribute("aria-pressed", "true");
+    await fast.getByRole("button", { name: "Вимкнено" }).click();
+    expect(await window.evaluate(() => localStorage.getItem("fast-mode"))).toBe("off");
+    // Turned on again, it asks Windows, and a no leaves it off.
+    await fast.getByRole("button", { name: "Увімкнено" }).click();
+    await expect(window.getByText("Права адміністратора не надано")).toBeVisible();
+    await expect(fast.getByRole("button", { name: "Вимкнено" })).toHaveAttribute("aria-pressed", "true");
   });
 });
 
@@ -306,7 +329,8 @@ test.describe("started again with administrator rights", () => {
     expect(await callsOf(window, "open_kept_scan")).toEqual([]);
     expect(await callsOf(window, "start_scan")).toHaveLength(1);
     expect(await window.evaluate(() => localStorage.getItem("fast-mode"))).toBe("on");
-    await expect(window.getByRole("button", { name: "Швидкий режим увімкнено" })).toBeVisible();
+    await open(window, "Налаштування");
+    await expect(window.getByRole("group", { name: "Швидкий режим" }).getByRole("button", { name: "Увімкнено" })).toHaveAttribute("aria-pressed", "true");
   });
 });
 
@@ -318,14 +342,15 @@ test.describe("the simple version", () => {
     const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
     await expect(row("Великі файли")).toContainText("4 файли від 1 ГБ 18 ГБ");
     await expect(row("Давно не відкривав")).toContainText("12 ГБ");
-    await expect(row("Ігри й програми")).toContainText("3 гри і коли ти в них грав 101 ГБ");
+    await expect(row("Ігри й програми")).toContainText("3 гри, найдавніше грав 2 р. тому 101 ГБ");
     for (const [button, title] of [
-      ["Переглянути і прибрати", "Що можна прибрати"],
-      ["Переглянути: Великі файли", "Найбільше"],
-      ["Переглянути: Давно не відкривав", "Давно не відкривав"],
-      ["Переглянути: Ігри й програми", "Ігри й програми"],
-      ["Шукати: Однакові файли", "Однакові файли"],
-      ["Історія", "Історія прибирань"],
+      ["Переглянути і прибрати", "Можна прибрати"],
+      ["Великі файли", "Великі файли"],
+      ["Давно не відкривав", "Давно не відкривав"],
+      ["Ігри й програми", "Ігри й програми"],
+      ["Однакові файли", "Однакові файли"],
+      ["Історія", "Історія"],
+      ["Налаштування", "Налаштування"],
     ]) {
       await window.getByRole("button", { name: button }).click();
       await expect(window.getByRole("heading", { level: 1, name: title })).toBeVisible();
@@ -339,7 +364,7 @@ test.describe("the simple version", () => {
   });
 
   test("the buttons stay where they are when the sum comes", async ({ window }) => {
-    const button = window.getByRole("button", { name: "Переглянути: Великі файли" });
+    const button = window.getByRole("button", { name: "Великі файли" });
     const place = async () => (await button.boundingBox())?.y;
     const after = await place();
     await window.evaluate(() => {
@@ -352,10 +377,11 @@ test.describe("the simple version", () => {
   });
 
   test("the choice of the version is remembered", async ({ window }) => {
-    await window.getByRole("button", { name: "Повна версія" }).click();
+    await window.getByRole("button", { name: "Налаштування" }).click();
+    await window.getByRole("button", { name: "Повна" }).click();
     await expect(window.getByRole("navigation")).toBeVisible();
     expect(await window.evaluate(() => localStorage.getItem("look"))).toBe("full");
-    await window.getByRole("button", { name: "Проста версія" }).click();
+    await window.getByRole("button", { name: "Проста" }).click();
     await expect(window.getByRole("navigation")).toHaveCount(0);
     expect(await window.evaluate(() => localStorage.getItem("look"))).toBe("simple");
   });

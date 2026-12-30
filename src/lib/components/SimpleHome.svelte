@@ -1,21 +1,17 @@
 <script lang="ts">
-  import type { CleanupOffer, NoOffer } from "#lib/cleanup.ts";
   import { count, formatBytes } from "#lib/format.ts";
   import { loadBiggestFiles } from "#lib/scan.ts";
+  import { formatAgo } from "#lib/opened.ts";
   import { loadPrograms } from "#lib/programs.ts";
   import { loadOld } from "#lib/stale.ts";
-  import CleanCard from "./CleanCard.svelte";
   import Icon from "./Icon.svelte";
-  import type { View } from "./Sidebar.svelte";
+  import type { View } from "#lib/views.ts";
 
   let {
-    offer,
     spare,
     changed,
     onview,
   }: {
-    /** What can be cleaned, or why not; undefined while it is being looked for. */
-    offer: CleanupOffer | NoOffer | null | undefined;
     /** What the copies of equal files take; null until they are looked for. */
     spare: number | null;
     /** Goes up when something left the scan or became personal, so the sums are counted again. */
@@ -26,7 +22,7 @@
   type Sum = { count: number; bytes: number };
   let big = $state<Sum | null>(null);
   let old = $state<Sum | null>(null);
-  let games = $state<Sum | null>(null);
+  let games = $state<(Sum & { played: number | null }) | null>(null);
 
   /** The same things as in the list behind the button, whether or not they can go from here. */
   const sum = (things: { bytes: number }[]): Sum => ({
@@ -37,12 +33,18 @@
   const things = (of: Sum | null) =>
     of?.count ? `${count(of.count, "річ", "речі", "речей")}, яких понад рік не чіпав` : "Понад рік не чіпав";
 
-  const played = (of: Sum | null) => (of?.count ? `${count(of.count, "гра", "гри", "ігор")} і коли ти в них грав` : "Скільки займають і коли запускав");
+  const played = (of: typeof games) => {
+    if (!of?.count) return "Скільки займають і коли запускав";
+    const games = count(of.count, "гра", "гри", "ігор");
+    if (of.played === null) return games;
+    return `${games}, ${of.count > 1 ? "найдавніше грав" : "востаннє грав"} ${formatAgo(of.played, Date.now() / 1000)}`;
+  };
 
   void loadPrograms().then((found) => {
     const all = found?.list ?? [];
     const own = all.filter((program) => program.is_game);
-    games = { count: own.length, bytes: sum(all).bytes };
+    const times = own.flatMap(({ started }) => started ?? []);
+    games = { count: own.length, bytes: sum(all).bytes, played: times.length > 0 ? Math.min(...times) : null };
   });
 
   $effect(() => {
@@ -51,61 +53,72 @@
     void loadOld(365).then((found) => (old = sum(found?.things ?? [])));
   });
 
-  let rows = $derived<{ view: View; icon: string; title: string; what: string; bytes: number | null; go: string }[]>([
-    { view: "files", icon: "bars", title: "Великі файли", what: files(big), bytes: big?.bytes ?? null, go: "Переглянути" },
-    { view: "old", icon: "clock", title: "Давно не відкривав", what: things(old), bytes: old?.bytes ?? null, go: "Переглянути" },
-    { view: "programs", icon: "game", title: "Ігри й програми", what: played(games), bytes: games?.bytes ?? null, go: "Переглянути" },
+  let rows = $derived<{ view: View; icon: string; title: string; what: string; bytes: number | null }[]>([
+    { view: "files", icon: "bars", title: "Великі файли", what: files(big), bytes: big?.bytes ?? null },
+    { view: "old", icon: "clock", title: "Давно не відкривав", what: things(old), bytes: old?.bytes ?? null },
+    { view: "programs", icon: "game", title: "Ігри й програми", what: played(games), bytes: games?.bytes ?? null },
     {
       view: "twins",
       icon: "twins",
       title: "Однакові файли",
-      what: "Ті самі файли в кількох місцях",
+      what: spare === null ? "Натисни, щоб пошукати" : "Зайві копії",
       bytes: spare,
-      go: spare === null ? "Шукати" : "Переглянути",
     },
   ]);
 </script>
 
-<CleanCard {offer} onclean={() => onview("clean")} />
-
-<ul class="card">
+<h2 class="quiet">Подивитися самому</h2>
+<ul>
   {#each rows as row (row.view)}
     <li>
-      <span class="icon"><Icon name={row.icon} /></span>
-      <span class="text"><strong>{row.title}</strong><span class="quiet">{row.what}</span></span>
-      <span class="size">{row.bytes === null ? "" : row.bytes > 0 ? formatBytes(row.bytes) : "немає"}</span>
-      <button type="button" class="btn" aria-label="{row.go}: {row.title}" onclick={() => onview(row.view)}>{row.go}</button>
+      <button type="button" onclick={() => onview(row.view)}>
+        <span class="mark"><Icon name={row.icon} size={22} /></span>
+        <span class="text"><strong>{row.title}</strong><span class="quiet">{row.what}</span></span>
+        <span class="size">{row.bytes === null ? "" : row.bytes > 0 ? formatBytes(row.bytes) : "немає"}</span>
+        <span class="mark"><Icon name="chevron" size={18} /></span>
+      </button>
     </li>
   {/each}
 </ul>
 
 <style>
+  h2 {
+    margin: 0 4px -6px;
+    font-weight: 400;
+  }
+
   ul {
     list-style: none;
     margin: 0;
-    padding: 6px 8px;
+    padding: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
   }
 
-  li {
+  button {
+    width: 100%;
+    min-height: 86px;
+    padding: 0 20px;
     display: flex;
     align-items: center;
     gap: 16px;
-    min-height: 72px;
-    padding: 0 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--card);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
   }
 
-  li + li {
-    border-top: 1px solid var(--border);
+  button:hover {
+    background: linear-gradient(var(--hover), var(--hover)) var(--card);
   }
 
-  .icon {
-    width: 40px;
-    height: 40px;
-    border-radius: 11px;
+  .mark {
     display: grid;
-    place-items: center;
-    flex: none;
-    background: var(--fill);
+    color: var(--muted);
   }
 
   .text {
@@ -121,7 +134,7 @@
     font-weight: 600;
   }
 
-  .btn {
-    min-width: 132px;
+  .size {
+    white-space: nowrap;
   }
 </style>

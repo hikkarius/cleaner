@@ -81,6 +81,14 @@ body {
   border-radius: 14px;
 }
 
+/* A long list needs no frame: its rows are apart already. */
+:is(ul, ol).card {
+  padding-inline: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
 .btn {
   min-height: 44px;
   padding: 0 20px;

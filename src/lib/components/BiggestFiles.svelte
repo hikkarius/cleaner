@@ -7,6 +7,7 @@
   import type { At, Target } from "#lib/pick.ts";
   import { whyNotMarked, type Marks } from "#lib/marks.svelte.ts";
   import MarkBox from "./MarkBox.svelte";
+  import MarkSwitch from "./MarkSwitch.svelte";
   import MarkedBar from "./MarkedBar.svelte";
   import MoreButton from "./MoreButton.svelte";
   import SafetyMark from "./SafetyMark.svelte";
@@ -81,12 +82,15 @@
   });
 </script>
 
-<input type="search" disabled={working} bind:value={named} placeholder="Пошук за назвою файлу" aria-label="Пошук за назвою файлу" />
-<div class="filter" inert={working} role="group" aria-label="Що показати">
-  <button type="button" aria-pressed={category === null} onclick={() => (category = null)}>Усе</button>
-  {#each categories as item (item)}
-    <button type="button" aria-pressed={category === item} onclick={() => (category = item)}>{CATEGORIES[item].label}</button>
-  {/each}
+<div class="tools">
+  <div class="find" inert={working}>
+    <input type="search" disabled={working} bind:value={named} placeholder="Пошук за назвою" aria-label="Пошук за назвою файлу" />
+    <select aria-label="Що показати" bind:value={category}>
+      <option value={null}>Усе</option>
+      {#each categories as item (item)}<option value={item}>{CATEGORIES[item].label}</option>{/each}
+    </select>
+  </div>
+  <MarkSwitch {marks} disabled={working} />
 </div>
 
 {#if files === null}
@@ -130,10 +134,15 @@
 <MarkedBar {root} {marks} {list} {onmoved} bind:working />
 
 <style>
-  input {
+  .find {
+    flex: 1;
+    display: flex;
+    gap: 8px;
+  }
+
+  input,
+  select {
     box-sizing: border-box;
-    width: 100%;
-    max-width: 480px;
     min-height: 44px;
     padding: 0 16px;
     border: 1px solid var(--border);
@@ -143,32 +152,14 @@
     font: inherit;
   }
 
+  input {
+    flex: 1;
+    min-width: 0;
+    max-width: 400px;
+  }
+
   input::placeholder {
     color: var(--muted);
-  }
-
-  .filter {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .filter button {
-    min-height: 40px;
-    padding: 0 16px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--control);
-    color: var(--text);
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .filter button[aria-pressed="true"] {
-    border-color: transparent;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 600;
   }
 
   .rest {

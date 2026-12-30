@@ -3,7 +3,6 @@
   import { openFolder, type At, type Target } from "#lib/pick.ts";
   import { loadPrograms, openRemover, startedLine, type Program, type Programs } from "#lib/programs.ts";
   import Icon from "./Icon.svelte";
-  import MoreButton from "./MoreButton.svelte";
 
   let { root, onmenu }: { root: string; onmenu: (target: Target, at: At) => void } = $props();
 
@@ -55,12 +54,11 @@
 {:else if found === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else}
-  <p class="quiet">Клінер ігор і програм не видаляє: кнопка відкриє Steam або Параметри Windows, де це робиться правильно.</p>
   <p role="status" class="quiet message">{message}</p>
   {#each groups as group (group.title)}
     <section aria-label={group.title}>
       <h2>{group.title} <span class="quiet">{total(group.list)}</span></h2>
-      <ul class="card">
+      <ul>
         {#each group.list as program ([...program.folders, program.name].join("\\"))}
           <li
             oncontextmenu={(event) => {
@@ -73,11 +71,10 @@
               <button type="button" class="name" title="Відкрити папку" onclick={() => look(program)}>{program.title}</button>
               <span class="quiet">{startedLine(program, now)}</span>
             </span>
-            <span class="size">{formatBytes(program.bytes)}</span>
             <button type="button" class="btn" aria-label="{place(program)}: {program.title}" onclick={() => remove(program.steam)}>
               {place(program)}
             </button>
-            <MoreButton name={program.title} onopen={(at) => menu(program, at)} />
+            <span class="size">{formatBytes(program.bytes)}</span>
           </li>
         {/each}
       </ul>
@@ -93,7 +90,7 @@
   {/if}
   <p class="quiet">
     {found.unplaced > 0 ? `Ще ${count(found.unplaced, "велика програма не каже", "великі програми не кажуть", "великих програм не кажуть")}, де вони лежать. ` : ""}Програм
-    із Microsoft Store тут немає: їхні розміри видно в Параметрах.
+    із Microsoft Store тут немає. Видаляє все це Steam або Windows, Клінер лише відкриє потрібне місце.
   </p>
 {/if}
 
@@ -132,15 +129,15 @@
   ul {
     list-style: none;
     margin: 0;
-    padding: 6px 8px;
+    padding: 0;
   }
 
   li {
     display: flex;
     align-items: center;
     gap: 14px;
-    min-height: 58px;
-    padding: 4px 4px 4px 12px;
+    min-height: 64px;
+    padding: 4px 12px;
   }
 
   li + li {
@@ -186,9 +183,24 @@
     font-weight: 600;
   }
 
-  .btn {
+  .size {
+    min-width: 72px;
+    text-align: right;
+  }
+
+  li:hover {
+    background: var(--hover);
+  }
+
+  li .btn {
     min-height: 40px;
-    min-width: 196px;
     padding: 0 14px;
+  }
+
+  /* Only on the row in use, so the list stays calm; always where there is no pointer to rest on it. */
+  @media (hover: hover) {
+    li:not(:hover, :focus-within) .btn {
+      opacity: 0;
+    }
   }
 </style>
