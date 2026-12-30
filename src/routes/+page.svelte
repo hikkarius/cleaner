@@ -5,10 +5,11 @@
   import { loadCleanup, type CleanupOffer, type NoOffer } from "#lib/cleanup.ts";
   import { driveLetter, driveName, loadDrives, type Drive } from "#lib/drives.ts";
   import { DuplicateSearch } from "#lib/duplicates.svelte.ts";
-  import { loadFastMode } from "#lib/fast-mode.ts";
+  import { askedToScan, keepFast, loadFastMode, restartAsAdmin, wantsFast } from "#lib/fast-mode.ts";
   import { formatBytes } from "#lib/format.ts";
   import { formatWhen } from "#lib/history.ts";
-  import { savedScan, saveScan, type LastScan } from "#lib/last-scan.ts";
+  import { openKeptScan, savedScan, saveScan, type LastScan } from "#lib/last-scan.ts";
+  import { keepFull, savedFull } from "#lib/look.ts";
   import { Leftovers } from "#lib/leftovers.svelte.ts";
   import { findUpdate, installUpdate, rememberTry, triedBefore } from "#lib/update.ts";
   import { Marks, pathOf } from "#lib/marks.svelte.ts";
@@ -37,7 +38,9 @@
   import MarkSwitch from "#lib/components/MarkSwitch.svelte";
   import OldPanel from "#lib/components/OldPanel.svelte";
   import PersonalPanel from "#lib/components/PersonalPanel.svelte";
+  import BinButton from "#lib/components/BinButton.svelte";
   import ScanStatus from "#lib/components/ScanStatus.svelte";
+  import SimpleHome from "#lib/components/SimpleHome.svelte";
   import Sidebar, { type View } from "#lib/components/Sidebar.svelte";
 
   const TITLES: Record<View, string> = {
@@ -61,8 +64,12 @@
   /** The version being installed now; the program closes and opens again. */
   let updating = $state<string | null>(null);
 
+  /** The full version has a menu with every screen; the simple one a single screen that leads to the rest. */
+  let full = $state(savedFull());
   let view = $state<View>("home");
   let root = $state("");
+  /** A recent scan is being taken from its file, or Windows is asked for the rights of the fast mode. */
+  let waiting = $state("");
   let scanning = $state(false);
   let stopping = $state(false);
   let cleaning = $state(false);
@@ -71,7 +78,11 @@
   /** The scan before this one, shown until this one ends. */
   let last = $state.raw<LastScan | null>(null);
   let since = $state(0);
+  /** When the scan on screen ended, seconds since 1970. */
+  let scannedAt = $state(0);
   let message = $state("");
+  /** Why this scan is not the fast one, though the person wants it. */
+  let slow = $state("");
   /** What can be cleaned; kept here so every screen speaks of the same offer. */
   let offer = $state<CleanupOffer | NoOffer | null | undefined>(undefined);
 
@@ -92,9 +103,13 @@
   /** What is marked in the lists of the biggest and of the old things. */
   const marks = { files: new Marks(), old: new Marks() };
   const leftovers = new Leftovers();
+  /** This copy was started just to scan with administrator rights, or the person said no to them. */
+  let asked = false;
   /** The drive to scan as soon as the running scan stops. */
   let next: string | null = null;
 
+  /** The person must stay on this screen. */
+  let busy = $derived(cleaning || updating !== null || waiting !== "" || leftovers.cleaning);
   let drive = $derived(drives.find((d) => d.root === root));
   let others = $derived(drives.filter((d) => d.root !== root));
 
@@ -105,17 +120,33 @@
     if (of === summary) offer = found; // else another scan has started since
   }
 
-  async function scan(wanted: string) {
-    if (scanning) {
-      next = wanted;
-      await stop();
-      return;
-    }
+  /** Shows the drive: by its last scan if that is recent, else by a new one. */
+  async function open(wanted: string) {
+    if (scanning) return scan(wanted);
+    clear(wanted);
+    waiting = "Відкриваю минуле сканування…";
+    const kept = await openKeptScan(wanted);
+    waiting = "";
+    // With administrator rights a new scan is quick and sees more.
+    if (!kept || (fast && kept.summary.method === "walk")) return scan(wanted);
+    summary = kept.summary;
+    scannedAt = kept.at;
+    await loadOffer();
+  }
+
+  /** Whether the program closes now, to open again with the rights the fast mode needs. */
+  async function restarts(wanted: string): Promise<boolean> {
+    if (fast !== false || asked || !wantsFast()) return false;
+    asked = true;
+    waiting = "Швидкий режим: чекаю на дозвіл Windows…";
+    slow = (await restartAsAdmin(wanted)) ?? "";
+    if (!slow) return true;
+    waiting = "";
+    return false;
+  }
+
+  function clear(wanted: string) {
     root = wanted;
-    scanning = true;
-    last = savedScan(wanted);
-    since = Date.now();
-    progress = null;
     summary = null;
     offer = undefined;
     message = "";
@@ -126,6 +157,20 @@
     twins.reset();
     marks.files.turn(false);
     marks.old.turn(false);
+  }
+
+  async function scan(wanted: string) {
+    if (scanning) {
+      next = wanted;
+      await stop();
+      return;
+    }
+    clear(wanted);
+    if (await restarts(wanted)) return;
+    scanning = true;
+    last = savedScan(wanted);
+    since = Date.now();
+    progress = null;
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onScanProgress((p) => (progress = p));
@@ -135,7 +180,8 @@
       if (fresh.length > 0) drives = fresh;
       if (outcome.ok) {
         summary = outcome.summary;
-        saveScan(summary, Math.round(Date.now() / 1000));
+        scannedAt = Math.round(Date.now() / 1000);
+        saveScan(summary, scannedAt);
       } else message = failureMessage(outcome.failure);
     } catch {
       message = failureMessage("failed");
@@ -165,6 +211,12 @@
     }
     category = null;
     view = wanted;
+  }
+
+  function choose(wanted: boolean) {
+    full = wanted;
+    keepFull(wanted);
+    show("home");
   }
 
   function openCategory(chosen: Category) {
@@ -207,19 +259,24 @@
 
   onMount(async () => {
     const looking = findUpdate();
-    [info, drives, fast] = await Promise.all([loadAppInfo(), loadDrives(), loadFastMode()]);
+    const wanted = await askedToScan();
+    const elevated = await loadFastMode();
+    if (wanted !== null) asked = true;
+    if (wanted !== null && elevated) keepFast(true); // before the menu reads it
+    fast = elevated;
+    [info, drives] = await Promise.all([loadAppInfo(), loadDrives()]);
     loading = false;
     const version = await looking;
     // One try by itself for each version, so a broken installer cannot restart the program for ever.
     if (version && triedBefore(version)) newer = version;
     else if (version) await update(version);
-    const first = firstDrive(drives);
-    if (first) await scan(first.root);
+    const first = drives.find((d) => d.root === wanted) ?? firstDrive(drives);
+    if (first) await (wanted === null ? open : scan)(first.root);
   });
 </script>
 
-<div class="app">
-  <Sidebar {view} {fast} busy={cleaning || updating !== null || leftovers.cleaning} {newer} onview={show} onupdate={update} />
+<div class={["app", { simple: !full }]}>
+  {#if full}<Sidebar {view} {fast} {busy} {root} {newer} onview={show} onupdate={update} onsimple={() => choose(false)} />{/if}
   <main>
     {#if updating}
       <h1>Оновлюю до {updating}</h1>
@@ -231,16 +288,20 @@
       <p class="quiet">Дисків не видно. Їх показує лише вікно програми у Windows.</p>
     {:else}
       <header>
+        {#if !full && view !== "home"}
+          <button type="button" class="btn" disabled={busy} onclick={() => show("home")}>Назад</button>
+        {/if}
         <h1 title={driveName(drive)}>{TITLES[view]}{view === "history" ? "" : ` ${driveLetter(drive)}`}</h1>
         {#each others as other (other.root)}
-          <button type="button" class="btn" disabled={cleaning || stopping} title={driveName(other)} onclick={() => scan(other.root)}>
+          <button type="button" class="btn" disabled={cleaning || stopping || waiting !== ""} title={driveName(other)} onclick={() => open(other.root)}>
             {driveLetter(other)} · вільно {formatBytes(other.free_bytes)}
           </button>
         {/each}
         {#if scanning}
           <button type="button" class="btn" disabled={stopping} onclick={stop}>Зупинити</button>
         {:else}
-          <button type="button" class="btn" disabled={cleaning} onclick={() => scan(root)}>Сканувати знову</button>
+          {#if summary}<span class="quiet">Проскановано {formatWhen(scannedAt, new Date())}</span>{/if}
+          <button type="button" class="btn" disabled={cleaning || waiting !== ""} onclick={() => scan(root)}>Сканувати знову</button>
         {/if}
       </header>
 
@@ -250,9 +311,12 @@
 
       {#if view === "history"}
         <HistoryPanel />
+      {:else if waiting}
+        <p role="status">{waiting}</p>
       {:else if scanning}
+        {#if slow}<p role="status" class="quiet">{slow}</p>{/if}
         <ScanStatus {root} {progress} fast={fast === true} {stopping} {last} {since} />
-        {#if view === "home" && last}
+        {#if full && view === "home" && last}
           <p class="quiet">Поки що показую минулий результат: {formatWhen(last.at, new Date())}. Новий з'явиться сам.</p>
           <Overview
             {drive}
@@ -268,6 +332,8 @@
         {/if}
       {:else if !summary}
         <p role="status">{message}</p>
+      {:else if view === "home" && !full}
+        <SimpleHome {offer} spare={twins.found?.spare_bytes ?? null} changed={removed + sorted} onview={show} />
       {:else if view === "home"}
         <Overview
           {drive}
@@ -342,6 +408,14 @@
         {/if}
       {/if}
     {/if}
+    {#if !full && view === "home" && !loading && !updating}
+      <footer>
+        {#if newer}<button type="button" class="btn primary" disabled={busy} onclick={() => newer && update(newer)}>Оновити до {newer}</button>{/if}
+        <button type="button" class="btn" disabled={busy} onclick={() => show("history")}>Історія</button>
+        <BinButton class="btn" />
+        <button type="button" class="btn" disabled={busy} onclick={() => choose(true)}>Повна версія</button>
+      </footer>
+    {/if}
     <ItemMenu
       bind:this={menu}
       {root}
@@ -372,6 +446,22 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .simple main {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 24px 32px 16px;
+    gap: 16px;
+  }
+
+  footer {
+    margin-top: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   header {

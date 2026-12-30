@@ -23,17 +23,17 @@ describe("loadFastMode", () => {
 describe("restartAsAdmin", () => {
   it("has nothing to say when the new copy starts", async () => {
     invoke.mockResolvedValue(undefined);
-    await expect(restartAsAdmin()).resolves.toBeNull();
-    expect(invoke).toHaveBeenCalledWith("restart_as_admin");
+    await expect(restartAsAdmin("C:\\")).resolves.toBeNull();
+    expect(invoke).toHaveBeenCalledWith("restart_as_admin", { root: "C:\\" });
   });
 
   it("explains a no in Windows' question", async () => {
     invoke.mockRejectedValue("declined");
-    await expect(restartAsAdmin()).resolves.toMatch(/не надано/);
+    await expect(restartAsAdmin("C:\\")).resolves.toMatch(/не надано/);
   });
 
   it("explains any other failure", async () => {
     invoke.mockRejectedValue(new Error("no Tauri"));
-    await expect(restartAsAdmin()).resolves.toMatch(/Не вдалося/);
+    await expect(restartAsAdmin("C:\\")).resolves.toMatch(/Не вдалося/);
   });
 });

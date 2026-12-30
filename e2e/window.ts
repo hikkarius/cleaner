@@ -90,9 +90,11 @@ const categories = [
 ].map(([category, gb]) => ({ category, bytes: Number(gb) * GB, files: 1000 }));
 
 /** What the Rust side answers to each command. */
-const ANSWERS: Record<string, unknown> = {
+export const ANSWERS: Record<string, unknown> = {
   app_info: { name: "Чистильник", version: "1.0.0" },
   fast_mode: false,
+  open_kept_scan: null,
+  asked_to_scan: null,
   list_drives: [
     {
       root: "C:\\",
@@ -266,12 +268,17 @@ export const answerWith = (page: Page, command: string, answer: unknown) =>
     answer,
   ]);
 
+/** How the program opens in a test: other answers of the Rust side, and what the window remembers. */
+type Opened = { answers?: Record<string, unknown>; kept?: Record<string, string> };
+
 /** A page where the program has started and scanned the disk; any error on it fails the test. */
-export const test = base.extend<{ window: Page }>({
-  window: async ({ page }, use) => {
+export const test = base.extend<{ window: Page; opened: Opened }>({
+  opened: [{}, { option: true }],
+  window: async ({ page, opened }, use) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.clock.setFixedTime(NOW * 1000);
+    await page.addInitScript((kept) => Object.entries(kept).forEach(([key, value]) => localStorage.setItem(key, value)), { look: "full", ...opened.kept });
     await page.addInitScript((answers) => {
       const calls: Call[] = [];
       let last = 0;
@@ -285,13 +292,15 @@ export const test = base.extend<{ window: Page }>({
           unregisterCallback() {},
           invoke: async (command: string, args: Record<string, unknown>) => {
             calls.push([command, args]);
-            return answers[command] ?? null;
+            const answer = answers[command] ?? null;
+            if (typeof answer === "object" && answer && "error" in answer) throw answer.error;
+            return answer;
           },
         },
       });
-    }, ANSWERS);
+    }, { ...ANSWERS, ...opened.answers });
     await page.goto("/");
-    await expect(page.getByText("Відео").first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: /Можна звільнити/ })).toBeVisible();
     await use(page);
     expect(errors).toEqual([]);
   },

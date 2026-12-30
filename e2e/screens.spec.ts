@@ -1,4 +1,4 @@
-import { answerWith, callsOf, NOW, expect, FILM, SPARE, test } from "./window.ts";
+import { ANSWERS, answerWith, callsOf, NOW, expect, FILM, SPARE, test } from "./window.ts";
 
 const VIEWS = ["Огляд", "Карта диска", "Найбільше", "Давно не відкривав", "Особисте", "Можна прибрати", "Однакові файли", "Історія"];
 
@@ -252,4 +252,77 @@ test("the earlier totals are on the first screen while the drive is scanned agai
   await expect(window.getByRole("progressbar", { name: "Скільки проскановано" })).toBeVisible();
   await expect(window.getByText("Поки що показую минулий результат: сьогодні")).toBeVisible();
   await expect(window.getByRole("list", { name: "Що займає місце" })).toContainText("Відео");
+});
+
+test.describe("opened again soon after a scan", () => {
+  test.use({ opened: { answers: { open_kept_scan: { at: NOW - 1800, summary: ANSWERS.start_scan } } } });
+
+  test("the drive is not scanned again until asked", async ({ window }) => {
+    await expect(window.getByText(/Проскановано сьогодні/)).toBeVisible();
+    await expect(window.getByRole("heading", { name: /Можна звільнити/ })).toBeVisible();
+    expect(await callsOf(window, "start_scan")).toEqual([]);
+    await window.getByRole("button", { name: "Сканувати знову" }).click();
+    await expect.poll(async () => (await callsOf(window, "start_scan")).length).toBe(1);
+  });
+});
+
+test.describe("with the fast mode turned on before", () => {
+  test.use({ opened: { kept: { "fast-mode": "on" }, answers: { restart_as_admin: { error: "declined" } } } });
+
+  test("a new scan asks for the rights once, and goes on without them", async ({ window }) => {
+    await expect(window.getByRole("button", { name: "Швидкий режим увімкнено" })).toBeVisible();
+    await window.getByRole("button", { name: "Сканувати знову" }).click();
+    await expect.poll(async () => (await callsOf(window, "start_scan")).length).toBe(2);
+    expect((await callsOf(window, "restart_as_admin")).map(([, args]) => args)).toEqual([{ root: "C:\\" }]);
+    await window.getByRole("button", { name: "Швидкий режим увімкнено" }).click();
+    await window.getByRole("dialog").getByRole("button", { name: "Вимкнути" }).click();
+    await expect(window.getByRole("button", { name: "Швидкий режим", exact: true })).toBeVisible();
+  });
+});
+
+test.describe("started again with administrator rights", () => {
+  test.use({ opened: { answers: { asked_to_scan: "C:\\", fast_mode: true, open_kept_scan: { at: NOW, summary: ANSWERS.start_scan } } } });
+
+  test("it scans at once and remembers the fast mode", async ({ window }) => {
+    expect(await callsOf(window, "open_kept_scan")).toEqual([]);
+    expect(await callsOf(window, "start_scan")).toHaveLength(1);
+    expect(await window.evaluate(() => localStorage.getItem("fast-mode"))).toBe("on");
+    await expect(window.getByRole("button", { name: "Швидкий режим увімкнено" })).toBeVisible();
+  });
+});
+
+test.describe("the simple version", () => {
+  test.use({ opened: { kept: { look: "simple" } } });
+
+  test("everything is on one screen, and each part opens and leads back", async ({ window }) => {
+    await expect(window.getByRole("navigation")).toHaveCount(0);
+    const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
+    await expect(row("Великі файли")).toContainText("16 ГБ"); // without the game
+    await expect(row("Давно не відкривав")).toContainText("6 ГБ"); // without OneDrive
+    for (const [button, title] of [
+      ["Переглянути і прибрати", "Що можна прибрати"],
+      ["Переглянути: Великі файли", "Найбільше"],
+      ["Переглянути: Давно не відкривав", "Давно не відкривав"],
+      ["Шукати: Однакові файли", "Однакові файли"],
+      ["Історія", "Історія прибирань"],
+    ]) {
+      await window.getByRole("button", { name: button }).click();
+      await expect(window.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      await window.getByRole("button", { name: "Назад" }).click();
+    }
+    for (const size of [{ width: 960, height: 640 }, { width: 2560, height: 1400 }]) {
+      await window.setViewportSize(size);
+      const over = await window.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      expect(over).toBeLessThanOrEqual(0);
+    }
+  });
+
+  test("the choice of the version is remembered", async ({ window }) => {
+    await window.getByRole("button", { name: "Повна версія" }).click();
+    await expect(window.getByRole("navigation")).toBeVisible();
+    expect(await window.evaluate(() => localStorage.getItem("look"))).toBe("full");
+    await window.getByRole("button", { name: "Проста версія" }).click();
+    await expect(window.getByRole("navigation")).toHaveCount(0);
+    expect(await window.evaluate(() => localStorage.getItem("look"))).toBe("simple");
+  });
 });

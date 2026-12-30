@@ -136,24 +136,14 @@ pub fn scan(root: &Path, progress: &ScanProgress) -> Result<FolderNode, ScanErro
 
 fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode {
     progress.add_folder();
-    let mut folder = FolderNode {
-        name,
-        bytes: 0,
-        in_cloud: 0,
-        file_count: 0,
-        folder_count: 0,
-        unreadable: false,
-        files: Vec::new(),
-        folders: Vec::new(),
-    };
     if progress.is_cancelled() {
-        return folder;
+        return FolderNode::holding(name, false, Vec::new(), Vec::new());
     }
     let Ok(entries) = fs::read_dir(path) else {
-        folder.unreadable = true;
         progress.skipped.fetch_add(1, Ordering::Relaxed);
-        return folder;
+        return FolderNode::holding(name, true, Vec::new(), Vec::new());
     };
+    let mut files = Vec::new();
 
     let mut subfolders = Vec::new();
     for entry in entries {
@@ -175,7 +165,7 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
         } else if let Ok(meta) = entry.metadata() {
             let (bytes, in_cloud) = split_cloud(meta.len(), cloud::on_disk(&entry, &meta));
             progress.add_file(bytes);
-            folder.files.push(FileNode {
+            files.push(FileNode {
                 name: entry_name,
                 bytes,
                 in_cloud,
@@ -187,21 +177,11 @@ fn scan_folder(path: &Path, name: String, progress: &ScanProgress) -> FolderNode
         }
     }
 
-    folder.folders = subfolders
+    let folders = subfolders
         .into_par_iter()
         .map(|(sub_path, sub_name)| scan_folder(&sub_path, sub_name, progress))
         .collect();
-
-    folder.file_count = folder.files.len() as u64;
-    folder.bytes = folder.files.iter().map(|f| f.bytes).sum();
-    folder.in_cloud = folder.files.iter().map(|f| f.in_cloud).sum();
-    for sub in &folder.folders {
-        folder.bytes += sub.bytes;
-        folder.in_cloud += sub.in_cloud;
-        folder.file_count += sub.file_count;
-        folder.folder_count += 1 + sub.folder_count;
-    }
-    folder
+    FolderNode::holding(name, false, files, folders)
 }
 
 /// A file's size parted into what is on this disk and what is only in the cloud. `on_disk` is known
@@ -293,7 +273,7 @@ impl ScanSummary {
     pub fn new(
         root: String,
         tree: &FolderNode,
-        progress: &ScanProgress,
+        skipped: u64,
         elapsed_ms: u64,
         method: ScanMethod,
         categories: Vec<CategoryTotal>,
@@ -306,7 +286,7 @@ impl ScanSummary {
             in_cloud: tree.in_cloud,
             file_count: tree.file_count,
             folder_count: tree.folder_count,
-            skipped: progress.snapshot().skipped,
+            skipped,
             elapsed_ms,
         }
     }
@@ -320,6 +300,32 @@ pub fn find_folder<'a>(tree: &'a FolderNode, path: &[String]) -> Option<&'a Fold
 }
 
 impl FolderNode {
+    /// A folder with these contents, their sizes and counts added up.
+    pub(crate) fn holding(
+        name: String,
+        unreadable: bool,
+        files: Vec<FileNode>,
+        folders: Vec<FolderNode>,
+    ) -> Self {
+        let mut folder = FolderNode {
+            name,
+            unreadable,
+            bytes: files.iter().map(|f| f.bytes).sum(),
+            in_cloud: files.iter().map(|f| f.in_cloud).sum(),
+            file_count: files.len() as u64,
+            folder_count: 0,
+            files,
+            folders,
+        };
+        for sub in &folder.folders {
+            folder.bytes += sub.bytes;
+            folder.in_cloud += sub.in_cloud;
+            folder.file_count += sub.file_count;
+            folder.folder_count += 1 + sub.folder_count;
+        }
+        folder
+    }
+
     /// Takes the thing called `name` out of the folder at `folders` below this one, and its sizes and
     /// counts out of every folder on the way. Returns its bytes; `None` when there is no such thing.
     pub fn remove(&mut self, folders: &[String], name: &str) -> Option<u64> {
@@ -862,7 +868,7 @@ pub(crate) mod tests {
         let summary = ScanSummary::new(
             "X:\\".into(),
             &tree,
-            &progress,
+            progress.snapshot().skipped,
             42,
             ScanMethod::Walk,
             vec![],

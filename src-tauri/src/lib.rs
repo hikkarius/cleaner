@@ -12,19 +12,20 @@ use cleaner_core::drives::Drive;
 use cleaner_core::drives::is_fixed;
 use cleaner_core::duplicates::{self, Found, SameSize, Search, Twins, recycle_copies};
 use cleaner_core::elevation::{
-    RelaunchError, is_elevated, relaunch_elevated, runs_as_signed_in_person,
+    RelaunchError, drive_to_scan, is_elevated, relaunch_elevated, runs_as_signed_in_person,
 };
 use cleaner_core::fast_scan::scan_best;
 use cleaner_core::history::{self, Gone, Past, Record};
 use cleaner_core::in_use::InUse;
+use cleaner_core::kept::{self, About};
 use cleaner_core::leftovers::{Failure, Store};
 use cleaner_core::opened::History;
 use cleaner_core::personal::{self, Choices, Personal, Theme};
 use cleaner_core::pick::{Picked, around, recycle_picked, recycle_several, refusal};
 use cleaner_core::put_back::{Bin, PutBack, put_back as put_back_from};
 use cleaner_core::scan::{
-    Biggest, FolderNode, Listing, Place, ScanError, ScanMethod, ScanProgress, ScanSummary,
-    find_folder, largest_files, list_entries, note_personal, worth_a_look,
+    Biggest, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
+    largest_files, list_entries, note_personal, worth_a_look,
 };
 use cleaner_core::stale;
 use std::path::{Path, PathBuf};
@@ -59,6 +60,8 @@ struct Scans {
     cleaned: AtomicU64,
     /// Set to stop the clean-up that runs now.
     stop_cleanup: AtomicBool,
+    /// Held while a scan is written to its file or that file goes, so the two never mix.
+    keeping: Mutex<()>,
     /// The search for equal files that runs now, if any.
     search: Mutex<Option<Arc<Search>>>,
 }
@@ -86,11 +89,35 @@ struct LastScan {
     earlier: Option<Sizes>,
     /// The equal files found last; only these can go through `recycle_duplicates`.
     twins: Mutex<Arc<Vec<Twins>>>,
+    /// Set once something has left or come back, so this scan is no longer worth keeping.
+    outdated: AtomicBool,
     /// The personal folders, looked for when first asked and again after a change.
     personal: Mutex<Option<Arc<Personal>>>,
 }
 
 impl LastScan {
+    fn new(
+        about: &About,
+        tree: FolderNode,
+        history: History,
+        in_use: InUse,
+        earlier: Option<Sizes>,
+    ) -> Self {
+        LastScan {
+            tree: RwLock::new(tree),
+            drive: drive_of(&about.root),
+            base: below_drive(&about.root),
+            history,
+            in_use,
+            profile: own_profile(),
+            began: about.began,
+            earlier,
+            outdated: AtomicBool::new(false),
+            twins: Mutex::default(),
+            personal: Mutex::default(),
+        }
+    }
+
     /// Where the folder at `below` (names below the drive) lies.
     fn place<'a>(&'a self, below: &'a [String]) -> Place<'a> {
         Place {
@@ -270,23 +297,24 @@ async fn start_scan(
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     match result {
         Ok(Ok(((tree, method), history, in_use, totals))) => {
-            let (drive, base) = (drive_of(&root), below_drive(&root));
-            let earlier = compared(&app, &root, began, method, &tree);
-            let summary = ScanSummary::new(root, &tree, &progress, elapsed_ms, method, totals);
+            let about = About {
+                root,
+                began,
+                ended: now_seconds(),
+                elapsed_ms,
+                skipped: progress.snapshot().skipped,
+                method,
+            };
+            let sizes = Sizes::of(&about.root, began, method, &tree);
+            let earlier = compared(&app, &sizes);
+            let summary = summary_of(&about, &tree, totals);
+            let scan = LastScan::new(&about, tree, history, in_use, earlier);
+            let scan = Arc::new(scan);
             if let Ok(mut last) = scans.last.lock() {
-                *last = Some(Arc::new(LastScan {
-                    tree: RwLock::new(tree),
-                    drive,
-                    base,
-                    history,
-                    in_use,
-                    profile: own_profile(),
-                    began,
-                    earlier,
-                    twins: Mutex::default(),
-                    personal: Mutex::default(),
-                }));
+                *last = Some(Arc::clone(&scan));
             }
+            // The window need not wait for this.
+            std::thread::spawn(move || keep_scan(&app, &scan, &about));
             Ok(summary)
         }
         Ok(Err(ScanError::NotAFolder)) => Err("not_a_folder".into()),
@@ -295,17 +323,117 @@ async fn start_scan(
     }
 }
 
+fn summary_of(about: &About, tree: &FolderNode, totals: Vec<CategoryTotal>) -> ScanSummary {
+    ScanSummary::new(
+        about.root.clone(),
+        tree,
+        about.skipped,
+        about.elapsed_ms,
+        about.method,
+        totals,
+    )
+}
+
+/// The file that keeps the last scan of the drive `root`; `None` for a folder, whose scans are not kept.
+fn kept_file(app: &AppHandle, root: &str) -> Option<PathBuf> {
+    let drive = drive_of(root);
+    let letter = drive.get(..1).filter(|_| below_drive(root).is_empty())?;
+    data_file(app, &format!("scan-{letter}.kept"))
+}
+
+/// Writes the scan to its file, unless something has changed since. A scan that can't be kept only means
+/// that the next start waits for a new one.
+fn keep_scan(app: &AppHandle, scan: &LastScan, about: &About) {
+    let scans = app.state::<Scans>();
+    let (Some(file), Ok(_keeping)) = (kept_file(app, &about.root), scans.keeping.lock()) else {
+        return;
+    };
+    if let Ok(tree) = scan.tree.read()
+        && !scan.outdated.load(Ordering::SeqCst)
+    {
+        let _ = kept::write(&file, about, &tree);
+    }
+}
+
+/// Things are about to leave the drives or come back, so no kept scan is true any more.
+fn forget_kept(app: &AppHandle) {
+    let scans = app.state::<Scans>();
+    if let Ok(last) = last_scan(&scans) {
+        last.outdated.store(true, Ordering::SeqCst);
+    }
+    if let Ok(_keeping) = scans.keeping.lock() {
+        for letter in 'A'..='Z' {
+            if let Some(file) = kept_file(app, &format!("{letter}:\\")) {
+                // Mostly there is none.
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+}
+
+/// The last scan of a drive, taken from its file, and when it ended.
+#[derive(serde::Serialize)]
+struct KeptScan {
+    at: u64,
+    summary: ScanSummary,
+}
+
+/// Takes up the last scan of the drive `root` if it is recent, as if it had just ended; `None` when there is
+/// none. Errors: `busy`, `failed`.
+#[tauri::command]
+async fn open_kept_scan(
+    app: AppHandle,
+    scans: State<'_, Scans>,
+    root: String,
+) -> Result<Option<KeptScan>, String> {
+    {
+        let mut current = scans.current.lock().map_err(|_| "failed".to_owned())?;
+        if current.is_some() {
+            return Err("busy".into());
+        }
+        *current = Some(Arc::default());
+    }
+    let _running = RunningScan(&scans);
+    let worker = app.clone();
+    let opened = tauri::async_runtime::spawn_blocking(move || {
+        let (about, tree) = kept::read(&kept_file(&worker, &root)?, &root, now_seconds())?;
+        // Only the sizes come from the file; what is in use and was opened is asked anew.
+        let (in_use, history) = (InUse::gather(), History::gather());
+        let sizes = Sizes::of(&about.root, about.began, about.method, &tree);
+        let earlier = data_file(&worker, SIZES).and_then(|file| changes::earlier(&file, &sizes));
+        let summary = summary_of(&about, &tree, category_totals(&tree, &[]));
+        let scan = LastScan::new(&about, tree, history, in_use, earlier);
+        Some((scan, about.ended, summary))
+    })
+    .await
+    .map_err(|_| "failed".to_owned())?;
+    let Some((scan, at, summary)) = opened else {
+        return Ok(None);
+    };
+    cancel_duplicates(app.state());
+    scans.generation.fetch_add(1, Ordering::SeqCst);
+    *scans.plan.lock().map_err(|_| "failed".to_owned())? = None;
+    *scans.last.lock().map_err(|_| "failed".to_owned())? = Some(Arc::new(scan));
+    Ok(Some(KeptScan { at, summary }))
+}
+
+/// The drive this copy was started to scan at once, after a restart with administrator rights.
+#[tauri::command]
+fn asked_to_scan() -> Option<String> {
+    drive_to_scan(std::env::args())
+}
+
 /// Whether the program runs with administrator rights, so a whole NTFS drive is scanned the fast way.
 #[tauri::command]
 fn fast_mode() -> bool {
     is_elevated()
 }
 
-/// Starts the program again with administrator rights and closes this copy. Windows asks the person
+/// Starts the program again with administrator rights, to scan `root`, and closes this copy. Windows asks the person
 /// first, and waiting for the answer must not freeze the window. Errors: `declined`, `failed`.
 #[tauri::command]
-async fn restart_as_admin(app: AppHandle) -> Result<(), String> {
-    let asked = tauri::async_runtime::spawn_blocking(relaunch_elevated)
+async fn restart_as_admin(app: AppHandle, root: String) -> Result<(), String> {
+    let asked = tauri::async_runtime::spawn_blocking(move || relaunch_elevated(&root))
         .await
         .map_err(|_| "failed".to_owned())?;
     match asked {
@@ -386,17 +514,10 @@ async fn biggest_files(
 
 /// The earlier scan to compare this one with, if any; this one is written down for the next. A file that
 /// can't be written only means there is nothing to compare with next time.
-fn compared(
-    app: &AppHandle,
-    root: &str,
-    at: u64,
-    method: ScanMethod,
-    tree: &FolderNode,
-) -> Option<Sizes> {
+fn compared(app: &AppHandle, now: &Sizes) -> Option<Sizes> {
     let file = data_file(app, SIZES)?;
-    let now = Sizes::of(root, at, method, tree);
-    let earlier = changes::earlier(&file, &now);
-    let _ = changes::keep(&file, &now);
+    let earlier = changes::earlier(&file, now);
+    let _ = changes::keep(&file, now);
     earlier
 }
 
@@ -560,6 +681,7 @@ async fn recycle_items(
     };
     let worker = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        forget_kept(&worker);
         let mut ids = ids;
         ids.sort_unstable();
         ids.dedup();
@@ -658,6 +780,7 @@ async fn recycle_entry(
             on_fixed_drive: &is_fixed,
             profile: last.profile.as_deref(),
         };
+        forget_kept(&app);
         recycle_picked(&picked, last.began, &checks, send_to_recycle_bin).map_err(Why::code)?;
         let mut tree = last.tree.write().map_err(|_| "failed")?;
         let bytes = tree.remove(&folders, &name).unwrap_or(0);
@@ -776,6 +899,7 @@ async fn recycle_duplicates(
             on_fixed_drive: &is_fixed,
             profile: last.profile.as_deref(),
         };
+        forget_kept(&app);
         let total = paths.len();
         let chosen = paths.into_iter().collect();
         let mut outcome = recycle_copies(
@@ -849,6 +973,7 @@ async fn recycle_marked(
             on_fixed_drive: &is_fixed,
             profile: last.profile.as_deref(),
         };
+        forget_kept(&app);
         let total = picked.len();
         let mut outcome = recycle_several(
             &picked,
@@ -940,6 +1065,7 @@ async fn put_back(app: AppHandle, at: u64) -> Result<PutBack, String> {
         records.retain(|record| record.at == at);
         let bin = Bin::of(&records);
         let record = records.first().ok_or("failed")?;
+        forget_kept(&app);
         Ok(put_back_from(record, &bin))
     })
     .await
@@ -1132,6 +1258,7 @@ async fn look_at_leftovers() -> Result<Store, Failure> {
 #[tauri::command]
 async fn clean_leftovers(app: AppHandle) -> Result<Store, Failure> {
     tauri::async_runtime::spawn_blocking(move || {
+        forget_kept(&app);
         windows_store::clean(&mut |percent| {
             let _ = app.emit("leftovers-progress", percent);
         })?;
@@ -1250,6 +1377,8 @@ pub fn run() {
             start_scan,
             cancel_scan,
             fast_mode,
+            open_kept_scan,
+            asked_to_scan,
             restart_as_admin,
             folder_entries,
             cleanup_plan,
