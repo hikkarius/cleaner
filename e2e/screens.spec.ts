@@ -204,6 +204,20 @@ test("what grew since an earlier scan opens on the map", async ({ window }) => {
   expect((await callsOf(window, "folder_entries")).at(-1)?.[1]).toEqual({ path: ["Users", "a", "Videos"] });
 });
 
+test("the sums stay when the person comes back", async ({ window }) => {
+  const tile = window.getByRole("listitem").filter({ hasText: "Ігри й програми" });
+  await expect(tile).toContainText("101 ГБ");
+  await open(window, "Історія");
+  await window.evaluate(() => {
+    const { answers } = window as unknown as { answers: Record<string, unknown> };
+    answers.installed_programs = answers.biggest_files = answers.old_things = new Promise(() => {}); // counting again
+  });
+  await home(window);
+  await expect(tile).toContainText("101 ГБ");
+  await expect(window.getByRole("button", { name: "Великі файли" })).toContainText("18 ГБ");
+  await expect(window.getByRole("button", { name: "Давно не відкривав" })).toContainText("12 ГБ");
+});
+
 test("the screen of changes says when there is nothing to compare with", async ({ window }) => {
   await answerWith(window, "what_changed", null);
   await open(window, "Що змінилось");
@@ -216,7 +230,7 @@ test("the ring tells what its colours are, and a kind leads to its files", async
   await expect(kinds.getByRole("listitem")).toHaveCount(4);
   await kinds.getByRole("button", { name: "Відео" }).click();
   await expect(window.getByRole("heading", { level: 1, name: "Великі файли" })).toBeVisible();
-  expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toMatchObject({ only: "video" });
+  expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toMatchObject({ only: "video", all: true });
 });
 
 test("several files are marked and go together only after a yes", async ({ window }) => {
@@ -333,6 +347,10 @@ test.describe("with the fast mode turned on before", () => {
     await window.getByRole("button", { name: "Сканувати знову" }).click();
     await expect.poll(async () => (await callsOf(window, "start_scan")).length).toBe(2);
     expect((await callsOf(window, "restart_as_admin")).map(([, args]) => args)).toEqual([{ root: "C:\\" }]);
+    await open(window, "Можна прибрати");
+    await window.getByRole("button", { name: "Запитати ще раз" }).click();
+    await expect(window.getByText("Права адміністратора не надано")).toBeVisible();
+    expect(await callsOf(window, "restart_as_admin")).toHaveLength(2);
     await open(window, "Налаштування");
     const fast = window.getByRole("group", { name: "Швидкий режим" });
     await expect(fast.getByRole("button", { name: "Увімкнено" })).toHaveAttribute("aria-pressed", "true");

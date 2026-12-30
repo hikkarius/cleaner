@@ -2,8 +2,8 @@
 //! space and make copying and backups slow.
 //!
 //! Each file counts once, for the deepest crowded folder it is in. What the person can do nothing about
-//! by hand (Windows, programs and their data, games) is passed over; so is the folder for temporary
-//! files, which has a screen of its own.
+//! by hand (Windows, programs and their data, games, a whole profile, code) is passed over; so is the folder
+//! for temporary files, which has a screen of its own.
 
 use crate::classify::{Class, Kind, classify};
 use crate::pick::{Refusal, marked, part_of, refusal};
@@ -92,7 +92,12 @@ fn look(
         }
         up.pop();
     }
-    if hopeless {
+    // The whole profile tells nothing, and what holds a program or code is not to be cleaned as a crowd.
+    // `Pictures` stays: its loose files are the person's to look at.
+    let is_profile = base
+        .profile
+        .is_some_and(|own| own.eq_ignore_ascii_case(&path));
+    if hopeless || is_profile || matches!(refusal, Some(Refusal::HoldsProgram | Refusal::Project)) {
         return (0, 0);
     }
     if count < CROWD {
@@ -147,6 +152,11 @@ mod tests {
         paths.extend(many(r"Users\b\Pictures", CROWD));
         paths.extend(many(r"Windows\System32", CROWD));
         paths.extend(many("few", CROWD - 1));
+        // Too wide to be told of: the profile and what holds a program.
+        paths.extend(many(r"Users\a\one", CROWD / 2));
+        paths.extend(many(r"Users\a\two", CROWD / 2));
+        paths.extend(many(r"Users\a\tool\data", CROWD));
+        paths.extend([r"C:\Users\a\tool\t.exe", r"C:\Users\a\tool\t.dll"].map(str::to_owned));
         let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
         let mut tree = tree_of(&paths);
         fn big(folder: &mut FolderNode) {

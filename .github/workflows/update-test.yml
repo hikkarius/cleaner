@@ -8,7 +8,8 @@ on:
     paths:
       - "src-tauri/**"
       - "src/lib/update.ts"
-      - "src/routes/+page.svelte"
+      # A bare plus means "one or more" in these patterns.
+      - 'src/routes/\+page.svelte'
       - "scripts/test-update.ps1"
       - ".github/workflows/update-test.yml"
   workflow_dispatch:

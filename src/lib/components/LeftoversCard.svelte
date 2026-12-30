@@ -1,9 +1,30 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
+  import { restartAsAdmin, wantsFast } from "#lib/fast-mode.ts";
   import { formatBytes } from "#lib/format.ts";
   import type { Leftovers } from "#lib/leftovers.svelte.ts";
 
-  let { state: left, fast }: { state: Leftovers; /** The program has administrator rights. */ fast: boolean } = $props();
+  let {
+    state: left,
+    fast,
+    root,
+  }: {
+    state: Leftovers;
+    /** The program has administrator rights. */
+    fast: boolean;
+    /** The drive to scan again with the rights. */
+    root: string;
+  } = $props();
+
+  /** The person wants the fast mode, but Windows got no yes for it. */
+  const refused = $derived(!fast && wantsFast());
+  let asking = $state(false);
+
+  async function ask() {
+    asking = true;
+    left.problem = (await restartAsAdmin(root)) ?? "";
+    asking = false;
+  }
 
   let dialog = $state<HTMLDialogElement | null>(null);
 </script>
@@ -28,7 +49,9 @@
       <p>
         Старі версії системних файлів після оновлень. Прибирає їх сама Windows, не в Кошик.{fast
           ? ""
-          : " Щоб перевірити, увімкни швидкий режим: він у «Налаштуваннях»."}
+          : refused
+            ? " Щоб перевірити, потрібен твій дозвіл у вікні Windows: програма відкриється знову."
+            : " Щоб перевірити, увімкни швидкий режим: він у «Налаштуваннях»."}
       </p>
     {/if}
     {#if left.problem}<p role="status" class="problem">{left.problem}</p>{/if}
@@ -37,6 +60,7 @@
     <button type="button" class="btn" title="Попередня Windows, завантажені оновлення та інше" onclick={() => invoke("open_storage_settings")}>
       Поради Windows
     </button>
+    {#if refused}<button type="button" class="btn" disabled={asking} onclick={ask}>Запитати ще раз</button>{/if}
     {#if fast && left.freed === null && !left.store}
       <button type="button" class="btn" onclick={() => left.look()}>Перевірити</button>
     {:else if fast && left.freed === null && left.store?.recommended}
