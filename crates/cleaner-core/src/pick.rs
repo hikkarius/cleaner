@@ -7,7 +7,8 @@
 //! before it goes.
 
 use crate::classify::{Class, Kind, Safety, classify};
-use crate::clean::{Checks, Why, is_protected, own_place, still_there};
+use crate::clean::{Checks, Left, Outcome, Why, is_protected, own_place, still_there};
+use crate::history::Gone;
 use crate::scan::{FolderNode, Place};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -287,6 +288,7 @@ pub struct Picked {
     /// The full Windows path, `D:\Films\old.mkv`.
     pub path: String,
     pub is_folder: bool,
+    pub bytes: u64,
 }
 
 /// Sends `picked` to the Recycle Bin through `send` ([`crate::clean::to_recycle_bin`] on Windows)
@@ -306,6 +308,57 @@ pub fn recycle_picked(
         &|path| PathBuf::from(path),
         send,
     )
+}
+
+/// Sends several `picked` things to the Recycle Bin, one at a time, each as [`recycle_picked`] does.
+/// `allowed` answers for each just before it goes whether the rules let it. `go_on` hears before each
+/// one how many are done, and stops by saying `false`; what is in the Recycle Bin stays there.
+pub fn recycle_several(
+    picked: &[Picked],
+    scanned_at: u64,
+    checks: &Checks,
+    allowed: impl Fn(usize) -> Result<(), Why>,
+    send: impl FnMut(&Path) -> Result<(), Why>,
+    go_on: impl FnMut(usize) -> bool,
+) -> Outcome {
+    let place = |path: &str| PathBuf::from(path);
+    several_at(picked, scanned_at, checks, &place, allowed, send, go_on)
+}
+
+/// [`recycle_several`], with `place` as in [`recycle_at`].
+fn several_at(
+    picked: &[Picked],
+    scanned_at: u64,
+    checks: &Checks,
+    place: &dyn Fn(&str) -> PathBuf,
+    allowed: impl Fn(usize) -> Result<(), Why>,
+    mut send: impl FnMut(&Path) -> Result<(), Why>,
+    mut go_on: impl FnMut(usize) -> bool,
+) -> Outcome {
+    let mut outcome = Outcome::default();
+    for (index, thing) in picked.iter().enumerate() {
+        if !go_on(index) {
+            outcome.not_reached = (picked.len() - index) as u64;
+            break;
+        }
+        let (path, bytes) = (thing.path.clone(), thing.bytes);
+        let went =
+            allowed(index).and_then(|()| recycle_at(thing, scanned_at, checks, place, &mut send));
+        match went {
+            Ok(()) => {
+                outcome.recycled += 1;
+                outcome.recycled_bytes += bytes;
+                outcome.gone.push(Gone { path, bytes });
+            }
+            Err(why) => outcome.left.push(Left {
+                path,
+                group: None,
+                bytes,
+                why,
+            }),
+        }
+    }
+    outcome
 }
 
 /// [`recycle_picked`], with `place` turning a Windows path into its place on this disk, for tests.
@@ -618,6 +671,7 @@ mod tests {
             let picked = Picked {
                 path: path.to_owned(),
                 is_folder,
+                bytes: 1,
             };
             let mut sent = false;
             let place = |windows: &str| self.real(windows);
@@ -627,6 +681,61 @@ mod tests {
             });
             (answer, sent)
         }
+    }
+
+    #[test]
+    fn several_go_one_by_one_and_each_is_asked_about() {
+        let fake = Fake::new();
+        let names = ["a.mkv", "own.docx", "gone.mkv", "b.mkv", "c.mkv", "d.mkv"];
+        let path = |name: &str| format!(r"D:\Films\{name}");
+        for name in names.iter().filter(|n| **n != "gone.mkv") {
+            fake.make(&path(name));
+        }
+        let picked = names.map(|name| Picked {
+            path: path(name),
+            is_folder: false,
+            bytes: 10,
+        });
+        let checks = Checks {
+            on_fixed_drive: &|_| true,
+            profile: ME,
+        };
+        let place = |windows: &str| fake.real(windows);
+        let mut sent = Vec::new();
+        let outcome = several_at(
+            &picked,
+            later(),
+            &checks,
+            &place,
+            |index| match index {
+                1 => Err(Why::Personal),
+                _ => Ok(()),
+            },
+            |real| {
+                sent.push(real.to_path_buf());
+                if real.ends_with("b.mkv") {
+                    return Err(Why::Busy);
+                }
+                Ok(())
+            },
+            |done| done < 5,
+        );
+        // What the rules refuse, and what is not there, never reaches the Recycle Bin.
+        let tried = ["a.mkv", "b.mkv", "c.mkv"].map(|name| fake.real(&path(name)));
+        assert_eq!(sent, tried);
+        assert_eq!((outcome.recycled, outcome.recycled_bytes), (2, 20));
+        let gone: Vec<_> = outcome.gone.iter().map(|g| g.path.clone()).collect();
+        assert_eq!(gone, [path("a.mkv"), path("c.mkv")]);
+        let left: Vec<_> = outcome.left.iter().map(|l| (&*l.path, l.why)).collect();
+        assert_eq!(
+            left,
+            [
+                (&*path("own.docx"), Why::Personal),
+                (&*path("gone.mkv"), Why::Changed),
+                (&*path("b.mkv"), Why::Busy),
+            ]
+        );
+        assert_eq!(outcome.not_reached, 1);
     }
 
     fn later() -> u64 {

@@ -10,6 +10,7 @@ use crate::categories::{Category, CategoryTotal};
 use crate::classify::{Class, classify};
 use crate::in_use::InUse;
 use crate::opened::{History, Opened};
+use crate::personal::Personal;
 use crate::pick::{Refusal, around, marked, refusal};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -508,6 +509,16 @@ pub struct FileHit {
     pub opened: Option<Opened>,
     /// Why it can't be sent to the Recycle Bin by hand; `None` when it can.
     pub refusal: Option<Refusal>,
+    /// In a personal folder, so it can't be marked together with others; set by [`note_personal`].
+    pub personal: bool,
+}
+
+/// Notes which of `files` lie in the person's own folders; `base` says where the tree lies.
+pub fn note_personal(files: &mut [FileHit], base: &Place, personal: &Personal) {
+    for file in files {
+        let path = base.full_path(&file.folders, &file.name);
+        file.personal = personal.theme_of(&path, false).is_some();
+    }
 }
 
 /// The `limit` biggest files anywhere under `tree`, biggest first, equal sizes by path.
@@ -586,6 +597,7 @@ pub fn largest_files(
             FileHit {
                 class: marked(class, refusal),
                 refusal,
+                personal: false,
                 opened: base
                     .history
                     .for_file(&base.full_path(&folders, &name), accessed),

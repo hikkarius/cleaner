@@ -9,6 +9,7 @@
   import { formatBytes } from "#lib/format.ts";
   import { Leftovers } from "#lib/leftovers.svelte.ts";
   import { findUpdate, installUpdate, rememberTry, triedBefore } from "#lib/update.ts";
+  import { Marks, pathOf } from "#lib/marks.svelte.ts";
   import { firstDrive } from "#lib/overview.ts";
   import {
     cancelScan,
@@ -82,6 +83,8 @@
   let sorted = $state(0);
   /** Kept here, so the search goes on while the person looks at another screen. */
   const twins = new DuplicateSearch();
+  /** What is marked in the lists of the biggest and of the old things. */
+  const marks = { files: new Marks(), old: new Marks() };
   const leftovers = new Leftovers();
   /** The drive to scan as soon as the running scan stops. */
   let next: string | null = null;
@@ -113,6 +116,8 @@
     removed = 0;
     moved = 0;
     twins.reset();
+    marks.files.clear();
+    marks.old.clear();
     let unlisten: (() => void) | undefined;
     try {
       unlisten = await onScanProgress((p) => (progress = p));
@@ -152,6 +157,14 @@
     path = folders;
     asList = true;
     view = "map";
+  }
+
+  /** The things at `gone`, paths below the root, went to the Recycle Bin from a list. */
+  function afterPicked(bytes: number, remaining: Partial<ScanSummary>, gone: string[]) {
+    marks.files.drop(gone);
+    marks.old.drop(gone);
+    twins.drop(gone.map((path) => joinPath(root, [path])));
+    afterMove(bytes, remaining);
   }
 
   /** Things went to the Recycle Bin, and `remaining` is what the disk holds now. */
@@ -252,7 +265,7 @@
           <DiskMap {root} bind:path {removed} onmenu={(target, at) => menu?.open(target, at)} />
         {/if}
       {:else if view === "files"}
-        <div class="switch" role="group" aria-label="Що показати">
+        <div class="switch" inert={cleaning} role="group" aria-label="Що показати">
           <button type="button" aria-pressed={!crowded} onclick={() => (crowded = false)}>Великі файли</button>
           <button type="button" aria-pressed={crowded} onclick={() => (crowded = true)}>Багато дрібних</button>
         </div>
@@ -266,10 +279,20 @@
             {removed}
             onmenu={(target, at) => menu?.open(target, at)}
             onopen={openOnMap}
+            marks={marks.files}
+            onmoved={afterPicked}
+            bind:working={cleaning}
           />
         {/if}
       {:else if view === "old"}
-        <OldPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
+        <OldPanel
+          {root}
+          changed={removed + sorted}
+          onmenu={(target, at) => menu?.open(target, at)}
+          marks={marks.old}
+          onmoved={afterPicked}
+          bind:working={cleaning}
+        />
       {:else if view === "personal"}
         <PersonalPanel {root} changed={removed + sorted} onmenu={(target, at) => menu?.open(target, at)} />
       {:else if view === "twins"}
@@ -296,8 +319,7 @@
         if (offer !== "rescan") void loadOffer();
       }}
       onremoved={(target, remaining) => {
-        twins.drop([joinPath(root, [...target.folders, target.name])]);
-        afterMove(target.bytes, remaining);
+        afterPicked(target.bytes, remaining, [pathOf(target)]);
       }}
     />
   </main>

@@ -58,6 +58,18 @@ const old = (folders: string[], name: string, gb: number, is_folder: boolean, re
   refusal,
 });
 
+const big = (folders: string[], name: string, gb: number, more: object = {}) => ({
+  folders,
+  name,
+  bytes: gb * GB,
+  modified: NOW - 100 * DAY,
+  class: VIDEO,
+  opened: null,
+  refusal: null,
+  personal: false,
+  ...more,
+});
+
 export const FILM = String.raw`C:\Users\a\Videos\Стрім.mp4`;
 export const SPARE = String.raw`C:\Users\a\Downloads\Стрім (1).mp4`;
 
@@ -122,7 +134,11 @@ const ANSWERS: Record<string, unknown> = {
       class: VIDEO,
       opened: null,
       refusal: null,
+      personal: false,
     },
+    big(["Users", "a", "Downloads"], "Запис екрана.mkv", 4),
+    big(["Users", "a", "Desktop", "Уроки"], "Урок 1.mp4", 3, { personal: true }),
+    big(["Games"], "pak01_dir.vpk", 2, { refusal: "game", class: kind("games", "keep", "Гра.") }),
   ],
   cleanup_plan: {
     generation: 1,
@@ -211,6 +227,10 @@ const ANSWERS: Record<string, unknown> = {
   recycle_duplicates: {
     outcome: { recycled: 1, recycled_bytes: 9 * GB, not_reached: 0, left: [] },
     remaining: { bytes: 423 * GB },
+  },
+  recycle_marked: {
+    outcome: { recycled: 2, recycled_bytes: 13 * GB, not_reached: 0, left: [] },
+    remaining: { bytes: 419 * GB },
   },
   past_cleanups: {
     bytes: 14 * GB,
