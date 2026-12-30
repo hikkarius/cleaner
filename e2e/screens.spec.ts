@@ -218,3 +218,14 @@ test("a past clean-up goes back from the history while the Recycle Bin has it", 
   await expect(window.getByText(/1.?243 речі/)).toBeVisible();
   await expect(window.getByRole("button", { name: "Повернути" })).toHaveCount(0);
 });
+
+test("the earlier totals are on the first screen while the drive is scanned again", async ({ window }) => {
+  await window.evaluate(() => {
+    const { answers } = window as unknown as { answers: Record<string, unknown> };
+    answers.start_scan = new Promise(() => {}); // a scan that goes on
+  });
+  await window.getByRole("button", { name: "Сканувати знову" }).click();
+  await expect(window.getByRole("progressbar", { name: "Скільки проскановано" })).toBeVisible();
+  await expect(window.getByText("Поки що показую минулий результат: сьогодні")).toBeVisible();
+  await expect(window.getByRole("list", { name: "Що займає місце" })).toContainText("Відео");
+});
