@@ -203,7 +203,7 @@ pub(crate) fn program_of(command: &str) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(crate) use win::starting_with_windows;
+pub(crate) use win::{shortcuts, starting_with_windows};
 
 #[cfg(windows)]
 mod win {
@@ -239,7 +239,7 @@ mod win {
             let values = Key::open(hive, RUN, view).map(|key| key.values());
             found.extend(values.into_iter().flatten().map(|(_, command)| command));
         }
-        found.extend(shortcuts());
+        found.extend(shortcuts().into_iter().map(|(_, target)| target));
         found
     }
 
@@ -296,8 +296,8 @@ mod win {
             .and_then(|key| key.text("Desktop"))
     }
 
-    /// The programs that shortcuts in the Start menu, on the desktop and on the taskbar point to.
-    fn shortcuts() -> Vec<String> {
+    /// The shortcuts in the Start menu, on the desktop and on the taskbar: the path of each and what it points to.
+    pub(crate) fn shortcuts() -> Vec<(String, String)> {
         let from =
             |name: &str, below: &str| Some(PathBuf::from(std::env::var_os(name)?).join(below));
         let mut folders: Vec<PathBuf> = [
@@ -317,7 +317,7 @@ mod win {
         found
     }
 
-    fn read_shortcuts(folder: &Path, depth: usize, found: &mut Vec<String>) {
+    fn read_shortcuts(folder: &Path, depth: usize, found: &mut Vec<(String, String)>) {
         let Ok(entries) = std::fs::read_dir(folder) else {
             return;
         };
@@ -331,7 +331,8 @@ mod win {
                 .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
                 && let Ok(bytes) = std::fs::read(&path)
             {
-                found.extend(link_target(&bytes));
+                let target = link_target(&bytes);
+                found.extend(target.map(|target| (path.to_string_lossy().into_owned(), target)));
             }
         }
     }

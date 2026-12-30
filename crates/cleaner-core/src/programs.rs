@@ -76,18 +76,27 @@ pub fn find(tree: &FolderNode, base: &Place, known: &Known) -> Programs {
     let mut unplaced = 0;
     // One folder is one program, even when Windows lists its parts apart.
     let mut placed: Vec<(&Installed, String, Vec<String>, u64)> = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
     for program in &known.installed {
         let Some(folder) = &program.folder else {
             unplaced += usize::from(program.said_bytes >= MIN_UNPLACED);
             continue;
         };
-        if !drive_of(folder).eq_ignore_ascii_case(base.drive) || seen.contains(folder) {
+        if !drive_of(folder).eq_ignore_ascii_case(base.drive) {
+            continue;
+        }
+        if let Some(&at) = seen.get(folder.as_str()) {
+            // OneDrive's folder has its photo part listed too: the program is the one the folder is named after.
+            let before = placed[at].0;
+            if !before.is_game && !is_named_after(before, folder) && is_named_after(program, folder)
+            {
+                placed[at].0 = program;
+            }
             continue;
         }
         match descend(tree, base.below, &below_drive(folder)) {
             Some((names, found)) if !names.is_empty() => {
-                seen.insert(folder.clone());
+                seen.insert(folder, placed.len());
                 placed.push((program, folder.clone(), names, found.bytes));
             }
             _ => {}
@@ -117,13 +126,8 @@ pub fn find(tree: &FolderNode, base: &Place, known: &Known) -> Programs {
             started[at] = started[at].max(when);
         }
     };
-    let hint = |file: &str| {
-        let names = below_drive(file);
-        let (name, parents) = names.split_last()?;
-        let (_, folder) = descend(tree, base.below, parents)?;
-        let node = folder.files.iter().find(|f| same(&f.name, name))?;
-        base.history.for_file(file, node.accessed).map(|o| o.at)
-    };
+    // Not the time a file was read: antivirus and updates read programs too.
+    let hint = |file: &str| base.history.for_file(file, None).map(|opened| opened.at);
     for (file, &at) in known.starts.iter().filter(|(file, _)| !is_installer(file)) {
         if let Some(program) = owner(file, None) {
             note(program, Some(at));
@@ -156,6 +160,12 @@ pub fn find(tree: &FolderNode, base: &Place, known: &Known) -> Programs {
         .collect();
     list.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.title.cmp(&b.title)));
     Programs { list, unplaced }
+}
+
+/// Whether the last name of the program's folder is in its title: `…\Microsoft\OneDrive`, "Microsoft OneDrive".
+fn is_named_after(program: &Installed, folder: &str) -> bool {
+    let name = folder.rsplit('\\').next().unwrap_or_default();
+    program.name.to_lowercase().contains(name)
 }
 
 /// NTFS names are the same whatever the case.
@@ -201,13 +211,16 @@ fn folder_of(location: Option<&str>, icon: Option<&str>) -> Option<String> {
     };
     let told = location.and_then(tidy).filter(usable);
     told.or_else(|| {
-        let file = icon
-            .and_then(program_of)
-            .filter(|file| !is_installer(file))?;
+        let file = icon.and_then(program_of)?;
         let mut folder = file.rsplit_once('\\')?.0;
-        // The program file often lies in a part of the program's folder.
-        while let Some((outer, "bin" | "app" | "x64" | "win64" | "resources")) =
-            folder.rsplit_once('\\')
+        // The program file often lies in a part of the program's folder, or in one for its version.
+        let is_part = |name: &str| {
+            let is_version =
+                name.contains('.') && name.chars().all(|c| c == '.' || c.is_ascii_digit());
+            is_version || ["bin", "app", "x64", "win64", "resources"].contains(&name)
+        };
+        if let Some((outer, name)) = folder.rsplit_once('\\')
+            && is_part(name)
             && !is_shared(outer)
         {
             folder = outer;
@@ -313,22 +326,14 @@ fn epic_game(item: &str) -> Option<Installed> {
     })
 }
 
-/// A program file and when it was last started, from one value of UserAssist: the name is a path in
-/// ROT13, the last start lies in its data as a Windows time.
+/// What was started and when, from one value of UserAssist: the name, in ROT13, is a program file, a shortcut or
+/// the program's own name; the last start lies in its data as a Windows time.
 #[cfg(any(windows, test))]
 fn start(name: &str, data: &[u8]) -> Option<(String, u64)> {
     /// Seconds from 1601, where Windows' time begins, to 1970.
     const TO_1970: u64 = 11_644_473_600;
-    let mut path: String = name
-        .chars()
-        .map(|c| match c {
-            'a'..='m' | 'A'..='M' => (c as u8 + 13) as char,
-            'n'..='z' | 'N'..='Z' => (c as u8 - 13) as char,
-            _ => c,
-        })
-        .collect::<String>()
-        .to_lowercase();
-    for (folder, place) in [
+    /// Windows writes its known folders as numbers. For a shortcut the end of the path is enough.
+    const FOLDERS: [(&str, &str); 5] = [
         (
             "{6d809377-6af0-444b-8957-a3773f02200e}",
             r"c:\program files",
@@ -337,15 +342,84 @@ fn start(name: &str, data: &[u8]) -> Option<(String, u64)> {
             "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}",
             r"c:\program files (x86)",
         ),
-    ] {
-        if let Some(rest) = path.strip_prefix(folder) {
-            path = format!("{place}{rest}");
+        (
+            "{a77f5d77-2e2b-44c3-a6a2-aba601054a51}",
+            r"\start menu\programs",
+        ),
+        (
+            "{0139d44e-6afe-49f2-8690-3dafcae6ffb8}",
+            r"\start menu\programs",
+        ),
+        (
+            "{9e3995ab-1f9c-4f13-b827-48b24b6c7174}",
+            r"\quick launch\user pinned",
+        ),
+    ];
+    let mut name = name
+        .chars()
+        .map(|c| match c {
+            'a'..='m' | 'A'..='M' => (c as u8 + 13) as char,
+            'n'..='z' | 'N'..='Z' => (c as u8 - 13) as char,
+            _ => c,
+        })
+        .collect::<String>()
+        .to_lowercase();
+    for (folder, place) in FOLDERS {
+        if let Some(rest) = name.strip_prefix(folder) {
+            name = format!("{place}{rest}");
         }
     }
-    let path = tidy(&path).filter(|path| path.ends_with(".exe"))?;
     let time = u64::from_le_bytes(data.get(60..68)?.try_into().ok()?);
     let at = (time / 10_000_000).checked_sub(TO_1970)?;
-    Some((path, at))
+    Some((name, at))
+}
+
+/// Which program files were started and when, from what [`start`] read. `shortcuts` are their paths with what they
+/// point to.
+#[cfg(any(windows, test))]
+fn started_files(
+    starts: impl IntoIterator<Item = (String, u64)>,
+    shortcuts: &[(String, String)],
+) -> HashMap<String, u64> {
+    let mut found = HashMap::new();
+    for (name, at) in starts {
+        let file = if name.ends_with(".lnk") {
+            let shortcut = shortcuts
+                .iter()
+                .find(|(path, _)| path.to_lowercase().ends_with(&name));
+            shortcut.and_then(|(_, target)| tidy(target))
+        } else if let Some(app) = name.strip_prefix("com.squirrel.") {
+            // Such as `com.squirrel.discord.discord`: its shortcut points to `…\Discord\Update.exe`.
+            let folder = format!("\\{}\\", app.split('.').next().unwrap_or_default());
+            let mut targets = shortcuts.iter().filter_map(|(_, target)| tidy(target));
+            targets.find(|target| target.contains(&folder))
+        } else {
+            tidy(&name)
+        };
+        if let Some(file) = file.filter(|file| file.ends_with(".exe")) {
+            let newest = found.entry(file).or_insert(at);
+            *newest = at.max(*newest);
+        }
+    }
+    found
+}
+
+/// The folder a program's shortcut leads to, for a program that does not say where it lies: the shortcut has its
+/// name, perhaps without the version.
+#[cfg(any(windows, test))]
+fn folder_by_shortcut(title: &str, shortcuts: &[(String, String)]) -> Option<String> {
+    let title = title.to_lowercase();
+    let names = |path: &str| {
+        let path = path.to_lowercase();
+        let name = path
+            .rsplit('\\')
+            .next()
+            .and_then(|name| name.strip_suffix(".lnk"));
+        name.and_then(|name| title.strip_prefix(name))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    };
+    let mut named = shortcuts.iter().filter(|(path, _)| names(path));
+    named.find_map(|(_, target)| folder_of(None, Some(target)))
 }
 
 /// The games in the library folder `steamapps`.
@@ -375,12 +449,13 @@ impl Known {
         #[cfg(windows)]
         {
             // The launchers first: they know their games better than Windows' list does.
+            let shortcuts = crate::in_use::shortcuts();
             let mut installed = win::steam_games();
             installed.extend(win::epic_games());
-            installed.extend(win::listed());
+            installed.extend(win::listed(&shortcuts));
             Known {
                 installed,
-                starts: win::starts(),
+                starts: started_files(win::starts(), &shortcuts),
                 with_windows: crate::in_use::starting_with_windows()
                     .iter()
                     .filter_map(|command| program_of(command))
@@ -407,7 +482,8 @@ pub fn open_remover(steam: Option<u32>) -> bool {
 #[cfg(windows)]
 mod win {
     use super::{
-        Installed, epic_game, folder_of, start, steam_library, steam_plays, steam_values, texts_in,
+        Installed, epic_game, folder_by_shortcut, folder_of, start, steam_library, steam_plays,
+        steam_values, texts_in,
     };
     use crate::in_use::program_of;
     use crate::registry::{Key, UNINSTALL, subkeys};
@@ -416,7 +492,7 @@ mod win {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SAM_FLAGS};
 
     /// The list in Settings → Apps, without parts of Windows, updates and hidden parts of programs.
-    pub(super) fn listed() -> Vec<Installed> {
+    pub(super) fn listed(shortcuts: &[(String, String)]) -> Vec<Installed> {
         subkeys(UNINSTALL)
             .iter()
             .filter(|key| {
@@ -425,9 +501,11 @@ mod win {
             })
             .filter_map(|key| {
                 let icon = key.text("DisplayIcon");
+                let name = key.text("DisplayName").filter(|name| !name.is_empty())?;
+                let told = folder_of(key.text("InstallLocation").as_deref(), icon.as_deref());
                 Some(Installed {
-                    name: key.text("DisplayName").filter(|name| !name.is_empty())?,
-                    folder: folder_of(key.text("InstallLocation").as_deref(), icon.as_deref()),
+                    folder: told.or_else(|| folder_by_shortcut(&name, shortcuts)),
+                    name,
                     file: icon.as_deref().and_then(program_of),
                     said_bytes: u64::from(key.number("EstimatedSize").unwrap_or(0)) * 1024,
                     ..Installed::default()
@@ -485,14 +563,17 @@ mod win {
             .collect()
     }
 
-    /// What the person started from the Start menu, the taskbar, the desktop or Explorer.
-    pub(super) fn starts() -> HashMap<String, u64> {
-        const STARTED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count";
-        Key::open(HKEY_CURRENT_USER, STARTED, REG_SAM_FLAGS(0))
-            .map(|key| key.bytes())
-            .unwrap_or_default()
+    /// What the person started from the Start menu, the taskbar, the desktop or Explorer: programs, then shortcuts.
+    pub(super) fn starts() -> Vec<(String, u64)> {
+        const LISTS: [&str; 2] = [
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}\Count",
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}\Count",
+        ];
+        LISTS
             .iter()
-            .filter_map(|(name, data)| start(name, data))
+            .filter_map(|list| Key::open(HKEY_CURRENT_USER, list, REG_SAM_FLAGS(0)))
+            .flat_map(|key| key.bytes())
+            .filter_map(|(name, data)| start(&name, &data))
             .collect()
     }
 }
@@ -617,7 +698,11 @@ mod tests {
             ),
             (None, Some(r"C:\Windows\Installer\{1}\app.ico"), None),
             (None, Some(r"C:\ProgramData\Package Cache\{1}\x.exe"), None),
-            (None, Some(r"C:\Tools\App\uninstall.exe"), None),
+            (
+                None,
+                Some(r"C:\Tools\App\26.1.0\setup.exe"),
+                Some(r"c:\tools\app".to_owned()),
+            ),
             (None, None, None),
         ] {
             assert_eq!(folder_of(location, icon), folder, "{location:?} {icon:?}");
@@ -681,8 +766,55 @@ mod tests {
             Some((r"c:\program files\app\app.exe".to_owned(), 1_700_000_000))
         );
         assert_eq!(start(r"Q:\Ncc\ncc.rkr", &[0; 72]), None);
-        assert_eq!(start("HRZR_PGYFRFFVBA", &data), None);
         assert_eq!(start(r"Q:\Ncc\ncc.rkr", &data[..20]), None);
+    }
+
+    #[test]
+    fn starts_by_shortcut_and_by_name_lead_to_the_program() {
+        let shortcuts = [
+            (
+                r"C:\Users\a\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Chat.lnk",
+                r"C:\Users\a\AppData\Local\Chat\Update.exe",
+            ),
+            (
+                r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Edit\Edit.lnk",
+                r"C:\Program Files\Edit\edit.exe",
+            ),
+        ]
+        .map(|(path, target)| (path.to_owned(), target.to_owned()));
+        let starts = [
+            (r"\start menu\programs\edit\edit.lnk", 5),
+            (r"c:\program files\edit\edit.exe", 9),
+            (r"\start menu\programs\gone.lnk", 7),
+            ("com.squirrel.chat.chat", 3),
+            ("ueme_ctlsession", 8),
+        ]
+        .map(|(name, at)| (name.to_owned(), at));
+        assert_eq!(
+            started_files(starts, &shortcuts),
+            HashMap::from([
+                (r"c:\program files\edit\edit.exe".to_owned(), 9),
+                (r"c:\users\a\appdata\local\chat\update.exe".to_owned(), 3),
+            ])
+        );
+        let edit = Some(r"c:\program files\edit".to_owned());
+        assert_eq!(folder_by_shortcut("Edit 3.1", &shortcuts), edit);
+        assert_eq!(folder_by_shortcut("Editor", &shortcuts), None);
+    }
+
+    #[test]
+    fn a_folder_two_programs_name_belongs_to_its_namesake() {
+        let known = Known {
+            installed: vec![
+                program("Photos", r"C:\Tools\OneDrive"),
+                program("Microsoft OneDrive", r"C:\Tools\OneDrive"),
+                program("Another part", r"C:\Tools\OneDrive"),
+            ],
+            ..Known::default()
+        };
+        let programs = found(&tree_of(&[r"Tools\OneDrive\x.exe"]), &known).list;
+        assert_eq!(programs.len(), 1);
+        assert_eq!(programs[0].title, "Microsoft OneDrive");
     }
 
     /// On Windows itself: the list is read, and nothing wide is taken for a program.

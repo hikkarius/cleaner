@@ -744,6 +744,10 @@ const PLACES: &[PlaceRule] = &[
         SHADER_CACHE,
     ),
     cache(
+        &["Users", "*", "AppData", "LocalLow", "NVIDIA", "DXCache"],
+        SHADER_CACHE,
+    ),
+    cache(
         &[
             "Users",
             "*",
@@ -1202,6 +1206,10 @@ mod tests {
             "Users\\a\\AppData\\Local\\Mozilla\\Firefox\\Profiles\\x.default\\cache2\\entries\\1",
         );
         assert_eq!(firefox.safety, Safety::Safe);
+        for place in ["Local", "LocalLow"] {
+            let shaders = folder(&format!("Users\\a\\AppData\\{place}\\NVIDIA\\DXCache"));
+            assert_eq!((shaders.kind, shaders.safety), (Kind::Cache, Safety::Safe));
+        }
     }
 
     #[test]

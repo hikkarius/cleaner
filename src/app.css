@@ -58,6 +58,11 @@
   --icon-share: 17%;
 }
 
+html {
+  /* So nothing moves aside when a list grows long. */
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
   background: var(--bg);
