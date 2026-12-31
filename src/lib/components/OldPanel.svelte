@@ -93,7 +93,7 @@
 {:else if found === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else}
-  <p class="quiet">{basisLine(found.known_since, days, now)}</p>
+  <p class="quiet">{basisLine(found.known_since, days, now)} Давнє не означає непотрібне: переглянь, перш ніж прибирати.</p>
   <p role="status" class="quiet message">{message}</p>
   {#if found.things.length === 0}
     <p>Такого, що так довго не чіпали, більшого за 1 МБ, немає.</p>

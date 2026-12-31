@@ -1,30 +1,51 @@
 <script lang="ts">
   import { CATEGORIES, type Category } from "#lib/categories.ts";
+  import type { CleanupOffer, NoOffer } from "#lib/cleanup.ts";
   import type { Drive } from "#lib/drives.ts";
   import { formatBytes } from "#lib/format.ts";
   import { unseenBytes } from "#lib/overview.ts";
-  import { formatDuration, type ScanSummary } from "#lib/scan.ts";
+  import type { ScanSummary } from "#lib/scan.ts";
+  import ChangesCard from "./ChangesCard.svelte";
+  import CleanCard from "./CleanCard.svelte";
   import Icon from "./Icon.svelte";
 
   let {
     drive,
     summary,
+    offer,
     moved,
+    removed,
+    onclean,
     oncategory,
+    onopen,
+    earlier = false,
   }: {
-    drive: Drive;
+    drive: Drive | undefined;
     summary: ScanSummary;
+    /** What can be cleaned, or why not; undefined while it is being looked for. */
+    offer: CleanupOffer | NoOffer | null | undefined;
     /** What went to the Recycle Bin since the scan: still taken, but no longer in its groups. */
     moved: number;
+    /** How many things went to the Recycle Bin by hand since the scan. */
+    removed: number;
+    onclean: () => void;
     oncategory: (category: Category) => void;
+    /** Opens the folder on the map's list. */
+    onopen: (folders: string[]) => void;
+    /** These are the totals of an earlier scan, while the new one runs. */
+    earlier?: boolean;
   } = $props();
 
   /** Less than this unseen is not worth a line: the drive changes while it is read. */
   const WORTH_SAYING = 1024 ** 3;
 
   let biggest = $derived(summary.categories[0]?.bytes ?? 0);
-  let unseen = $derived(unseenBytes(drive, summary.categories) - moved);
+  let unseen = $derived(drive ? unseenBytes(drive, summary.categories) - moved : 0);
 </script>
+
+{#if !earlier}<CleanCard {offer} {onclean} />{/if}
+
+{#if !earlier}<ChangesCard root={summary.root} {removed} {onopen} />{/if}
 
 {#if summary.categories.length === 0}
   <p class="quiet">Тут нічого не займає місця.</p>
@@ -43,15 +64,16 @@
     {/each}
   </ul>
 {/if}
-<p class="quiet">
-  Прочитано {summary.file_count.toLocaleString("uk-UA")} файлів за {formatDuration(summary.elapsed_ms)}.
-  {#if summary.in_cloud > 0}Лише в хмарі, не на диску: {formatBytes(summary.in_cloud)}.{/if}
-  {#if unseen >= WORTH_SAYING}
-    Ще {formatBytes(unseen)} зайнято системними папками, яких програма не бачить.{summary.method === "walk"
-      ? " Їх показує швидкий режим."
-      : ""}
-  {/if}
-</p>
+{#if summary.in_cloud > 0 || unseen >= WORTH_SAYING}
+  <p class="quiet">
+    {#if summary.in_cloud > 0}Лише в хмарі, не на диску: {formatBytes(summary.in_cloud)}.{/if}
+    {#if unseen >= WORTH_SAYING}
+      Ще {formatBytes(unseen)} зайнято системними папками, яких програма не бачить.{summary.method === "walk"
+        ? " Їх показує швидкий режим."
+        : ""}
+    {/if}
+  </p>
+{/if}
 
 <style>
   p {

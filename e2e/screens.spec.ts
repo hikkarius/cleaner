@@ -1,31 +1,21 @@
 import { ANSWERS, answerWith, callsOf, NOW, expect, FILM, SPARE, test } from "./window.ts";
 import type { Page } from "@playwright/test";
 
-/** The screens, with what opens each from the first one when that is not called the same. */
-const SCREENS: Record<string, string> = {
-  "Можна прибрати": "Переглянути і прибрати",
-  "Великі файли": "Великі файли",
-  "Ігри й програми": "Ігри й програми",
-  "Давно не відкривав": "Давно не відкривав",
-  "Однакові файли": "Однакові файли",
-  "Карта диска": "Карта диска",
-  "Особисте": "Особисте",
-  "Що змінилось": "Що змінилось",
-  "Багато дрібних": "Багато дрібних",
-  "Історія": "Історія",
-  "Налаштування": "Налаштування",
+/** The tabs of the full version's menu, by its lines. */
+const MENU: Record<string, string[]> = {
+  "Огляд": [],
+  "Що займає місце": ["Карта", "Великі файли", "Багато дрібних", "Ігри й програми"],
+  "Прибирання": ["Можна прибрати", "Давно не відкривав", "Однакові файли"],
+  "Особисте": [],
+  "Історія": [],
+  "Налаштування": [],
 };
 
-/** Goes to the first screen, which leads to all the others. */
-async function home(window: Page) {
-  const back = window.getByRole("button", { name: "На головну" });
-  if (await back.isVisible()) await back.click();
-}
-
-/** Opens a screen as the person does: from the first one. */
+/** Opens a screen of the full version as the person does: the menu, then the tab. */
 async function open(window: Page, name: string) {
-  await home(window);
-  await window.getByRole("button", { name: SCREENS[name] }).click();
+  const line = Object.entries(MENU).find(([, tabs]) => tabs.includes(name))?.[0] ?? name;
+  await window.getByRole("navigation").getByRole("button", { name: line }).click();
+  if (line !== name) await window.getByRole("group", { name: "Вкладки" }).getByRole("button", { name }).click();
 }
 
 for (const theme of ["dark", "light"]) {
@@ -40,11 +30,11 @@ for (const theme of ["dark", "light"]) {
         await open(window, "Налаштування");
         await window.getByRole("button", { name: "Світла" }).click();
       }
-      for (const name of ["", ...Object.keys(SCREENS)]) {
-        await (name ? open(window, name) : home(window));
-        await expect(window.getByRole("heading", { level: 1, name: name || "Диск C:" })).toBeVisible();
+      for (const name of Object.entries(MENU).flatMap(([line, tabs]) => (tabs.length > 0 ? tabs : [line]))) {
+        await open(window, name);
+        await expect(window.getByRole("heading").first()).toBeVisible();
         const over = await window.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-        expect(over, `${name || "The first screen"} is wider than the window`).toBeLessThanOrEqual(0);
+        expect(over, `${name} is wider than the window`).toBeLessThanOrEqual(0);
       }
     });
   }
@@ -86,7 +76,7 @@ test("one copy of equal files always stays", async ({ window }) => {
 });
 
 test("a part of Windows can't be picked, and the menu says so", async ({ window }) => {
-  await open(window, "Карта диска");
+  await open(window, "Карта");
   await window.getByRole("button", { name: "Windows", exact: false }).first().click({ button: "right" });
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик…" })).toBeDisabled();
   await expect(window.getByRole("menuitem", { name: "Показати в Провіднику" })).toBeEnabled();
@@ -130,7 +120,7 @@ test("what was not opened for long is looked for by age", async ({ window }) => 
   await expect(window.getByText("пам'ятає відкриття лише з")).toBeVisible();
   await window.getByRole("button", { name: "Пів року" }).click();
   await expect(window.getByText("Дата приблизна")).toBeVisible();
-  expect((await callsOf(window, "old_things")).map(([, args]) => args.days).slice(-2)).toEqual([365, 182]);
+  expect((await callsOf(window, "old_things")).map(([, args]) => args.days)).toEqual([365, 182]);
   await window.getByRole("button", { name: "Відкрити: Стара система" }).click();
   expect((await callsOf(window, "open_folder"))[0][1]).toMatchObject({ name: "Стара система" });
   await window.getByRole("button", { name: "Дії: Стара система" }).click();
@@ -168,7 +158,7 @@ test("what is not to be touched is hidden until asked for", async ({ window }) =
   await expect(window.getByText("14 файлів на 80 ГБ, і все менше за 1 ГБ")).toBeVisible();
   await window.getByRole("button", { name: "Показати все" }).click();
   await expect(window.getByRole("button", { name: "Сховати зайве" })).toBeVisible();
-  expect((await callsOf(window, "biggest_files")).map(([, args]) => args.all).slice(-2)).toEqual([false, true]);
+  expect((await callsOf(window, "biggest_files")).map(([, args]) => args.all)).toEqual([false, true]);
 });
 
 test("a personal copy can't be marked among equal files", async ({ window }) => {
@@ -194,42 +184,20 @@ test("folders with thousands of small files are listed and open", async ({ windo
   await expect(window.getByRole("menuitem", { name: "Перемістити в Кошик" })).toBeEnabled();
 });
 
-test("what grew since an earlier scan opens on the map", async ({ window }) => {
-  await open(window, "Що змінилось");
+test("what grew since an earlier scan is on the first screen and opens", async ({ window }) => {
   const card = window.getByRole("region", { name: "стало на 11,4 ГБ більше" });
-  await expect(card.getByRole("listitem")).toHaveCount(4);
+  await expect(card.getByRole("listitem")).toHaveCount(3);
   await expect(card.getByRole("button", { name: "Backup" })).toBeDisabled();
+  await card.getByRole("button", { name: "Усі зміни (4)" }).click();
+  await expect(card).toContainText("Counter-Strike 2");
   await card.getByRole("button", { name: "Videos" }).click();
-  await expect(window.getByRole("heading", { level: 1, name: "Карта диска" })).toBeVisible();
+  await expect(window.getByRole("heading", { name: "Що займає місце" })).toBeVisible();
   expect((await callsOf(window, "folder_entries")).at(-1)?.[1]).toEqual({ path: ["Users", "a", "Videos"] });
 });
 
-test("the sums stay when the person comes back", async ({ window }) => {
-  const tile = window.getByRole("listitem").filter({ hasText: "Ігри й програми" });
-  await expect(tile).toContainText("101 ГБ");
-  await open(window, "Історія");
-  await window.evaluate(() => {
-    const { answers } = window as unknown as { answers: Record<string, unknown> };
-    answers.installed_programs = answers.biggest_files = answers.old_things = new Promise(() => {}); // counting again
-  });
-  await home(window);
-  await expect(tile).toContainText("101 ГБ");
-  await expect(window.getByRole("button", { name: "Великі файли" })).toContainText("18 ГБ");
-  await expect(window.getByRole("button", { name: "Давно не відкривав" })).toContainText("12 ГБ");
-});
-
-test("the screen of changes says when there is nothing to compare with", async ({ window }) => {
-  await answerWith(window, "what_changed", null);
-  await open(window, "Що змінилось");
-  await expect(window.getByText("Поки що нема чого показати")).toBeVisible();
-});
-
-test("the ring tells what its colours are, and a kind leads to its files", async ({ window }) => {
-  await window.getByRole("button", { name: "Зайнято" }).click();
-  const kinds = window.getByRole("list", { name: "Що займає місце" });
-  await expect(kinds.getByRole("listitem")).toHaveCount(4);
-  await kinds.getByRole("button", { name: "Відео" }).click();
-  await expect(window.getByRole("heading", { level: 1, name: "Великі файли" })).toBeVisible();
+test("a kind of files opens all its files, also the small ones", async ({ window }) => {
+  await window.getByRole("list", { name: "Що займає місце" }).getByRole("button", { name: "Відео" }).click();
+  await expect(window.getByRole("button", { name: "Сховати зайве" })).toBeVisible();
   expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toMatchObject({ only: "video", all: true });
 });
 
@@ -312,6 +280,7 @@ test("a past clean-up goes back from the history while the Recycle Bin has it", 
   await window.getByRole("button", { name: "Повернути" }).click();
   await expect(window.getByText("Повернуто: 2 речі")).toBeVisible();
   await answerWith(window, "still_in_bin", [[NOW - 600, 0]]);
+  await open(window, "Огляд");
   await open(window, "Історія");
   await expect(window.getByText(/1.?243 речі/)).toBeVisible();
   await expect(window.getByRole("button", { name: "Повернути" })).toHaveCount(0);
@@ -324,8 +293,8 @@ test("the earlier totals are on the first screen while the drive is scanned agai
   });
   await window.getByRole("button", { name: "Сканувати знову" }).click();
   await expect(window.getByRole("progressbar", { name: "Скільки проскановано" })).toBeVisible();
-  await expect(window.getByText("Кольори поки що з минулого сканування: сьогодні")).toBeVisible();
-  await expect(window.getByRole("button", { name: "Зайнято" })).toContainText("Відео");
+  await expect(window.getByText("Поки що показую минулий результат: сьогодні")).toBeVisible();
+  await expect(window.getByRole("list", { name: "Що займає місце" })).toContainText("Відео");
 });
 
 test.describe("opened again soon after a scan", () => {
@@ -375,22 +344,69 @@ test.describe("started again with administrator rights", () => {
   });
 });
 
-test("the first screen tells how much each part takes", async ({ window }) => {
-  const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
-  await expect(row("Великі файли")).toContainText("4 файли від 1 ГБ 18 ГБ");
-  await expect(row("Давно не відкривав")).toContainText("12 ГБ");
-  await expect(row("Ігри й програми")).toContainText("3 гри, найдавніше грав 2 р. тому 101 ГБ");
-});
+test.describe("the simple version", () => {
+  test.use({ opened: { kept: { look: "simple" } } });
 
-test("the buttons stay where they are when the sum comes", async ({ window }) => {
-  const button = window.getByRole("button", { name: "Великі файли" });
-  const place = async () => (await button.boundingBox())?.y;
-  const after = await place();
-  await window.evaluate(() => {
-    const { answers } = window as unknown as { answers: Record<string, unknown> };
-    answers.cleanup_plan = new Promise(() => {}); // still counting
+  test("everything is on one screen, and each part opens and leads back", async ({ window }) => {
+    await expect(window.getByRole("navigation")).toHaveCount(0);
+    const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
+    await expect(row("Великі файли")).toContainText("4 файли від 1 ГБ 18 ГБ");
+    await expect(row("Давно не відкривав")).toContainText("12 ГБ");
+    await expect(row("Ігри й програми")).toContainText("3 гри, найдавніше грав 2 р. тому 101 ГБ");
+    for (const [button, title] of [
+      ["Переглянути і прибрати", "Можна прибрати"],
+      ["Великі файли", "Великі файли"],
+      ["Давно не відкривав", "Давно не відкривав"],
+      ["Ігри й програми", "Ігри й програми"],
+      ["Однакові файли", "Однакові файли"],
+      ["Історія", "Історія"],
+      ["Налаштування", "Налаштування"],
+    ]) {
+      await window.getByRole("button", { name: button }).click();
+      await expect(window.getByRole("heading", { level: 1, name: title })).toBeVisible();
+      await window.getByRole("button", { name: "Назад" }).click();
+    }
+    for (const size of [{ width: 960, height: 640 }, { width: 2560, height: 1400 }]) {
+      await window.setViewportSize(size);
+      const over = await window.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      expect(over).toBeLessThanOrEqual(0);
+    }
   });
-  await window.getByRole("button", { name: "Сканувати знову" }).click();
-  await expect(window.getByText("Рахую, що можна звільнити")).toBeVisible();
-  expect(await place()).toBe(after);
+
+  test("the sums stay when the person comes back", async ({ window }) => {
+    const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
+    await expect(row("Ігри й програми")).toContainText("101 ГБ");
+    await window.getByRole("button", { name: "Історія" }).click();
+    await window.evaluate(() => {
+      const { answers } = window as unknown as { answers: Record<string, unknown> };
+      answers.installed_programs = answers.biggest_files = answers.old_things = new Promise(() => {}); // counting again
+    });
+    await window.getByRole("button", { name: "Назад" }).click();
+    await expect(row("Ігри й програми")).toContainText("101 ГБ");
+    await expect(row("Великі файли")).toContainText("18 ГБ");
+    await expect(row("Давно не відкривав")).toContainText("12 ГБ");
+  });
+
+  test("the buttons stay where they are when the sum comes", async ({ window }) => {
+    const button = window.getByRole("button", { name: "Великі файли" });
+    const place = async () => (await button.boundingBox())?.y;
+    const after = await place();
+    await window.evaluate(() => {
+      const { answers } = window as unknown as { answers: Record<string, unknown> };
+      answers.cleanup_plan = new Promise(() => {}); // still counting
+    });
+    await window.getByRole("button", { name: "Сканувати знову" }).click();
+    await expect(window.getByText("Рахую, що можна звільнити")).toBeVisible();
+    expect(await place()).toBe(after);
+  });
+
+  test("the choice of the version is remembered", async ({ window }) => {
+    await window.getByRole("button", { name: "Налаштування" }).click();
+    await window.getByRole("button", { name: "Повна" }).click();
+    await expect(window.getByRole("navigation")).toBeVisible();
+    expect(await window.evaluate(() => localStorage.getItem("look"))).toBe("full");
+    await window.getByRole("button", { name: "Проста" }).click();
+    await expect(window.getByRole("navigation")).toHaveCount(0);
+    expect(await window.evaluate(() => localStorage.getItem("look"))).toBe("simple");
+  });
 });
