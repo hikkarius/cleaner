@@ -8,13 +8,15 @@
     type Outcome,
   } from "#lib/cleanup.ts";
   import { invoke } from "@tauri-apps/api/core";
-  import { chosenCopies, isLast, spareCopies, type Twin, type Twins } from "#lib/duplicates.ts";
+  import { chosenCopies, isLast, markCopies, markedCopies, spareCopies, type Twin, type Twins } from "#lib/duplicates.ts";
   import type { DuplicateSearch } from "#lib/duplicates.svelte.ts";
   import { count, formatBytes } from "#lib/format.ts";
   import { openedLine } from "#lib/opened.ts";
   import { whyNotMarked } from "#lib/marks.svelte.ts";
+  import { placeLine } from "#lib/personal.ts";
   import type { At, Target } from "#lib/pick.ts";
   import type { ScanSummary } from "#lib/scan.ts";
+  import FoldRow from "./FoldRow.svelte";
   import MoreButton from "./MoreButton.svelte";
   import PutBackButton from "./PutBackButton.svelte";
 
@@ -57,6 +59,9 @@
 
   /** Every other copy is marked, so this one can't be. */
   const stays = (group: Twins, file: Twin) => isLast(group, file, search.chosen);
+
+  const kept = (group: Twins) => group.files.find((f) => f.keep) ?? group.files[0];
+  const place = (file: Twin) => placeLine(file.path, file.folders);
 
   function menu(group: Twins, file: Twin, at: At) {
     const { folders, name } = file;
@@ -123,8 +128,7 @@
   {:else if !search.found}
     <section class="intro card">
       <p>
-        Програма знайде відео, фото, документи, музику й архіви, які лежать у кількох місцях. Порівнює вміст, а не назви, від 1 МБ.
-        Файли OneDrive, програм і проєктів із кодом не чіпає.
+        Знайду відео, фото, документи, музику й архіви, які лежать у кількох місцях. Порівнюю вміст, а не назви.
       </p>
       {#if search.failed}<p role="status">Пошук не вдався. Спробуй ще раз.</p>{/if}
       <button type="button" class="btn primary start" onclick={() => search.start()}>Шукати однакові файли</button>
@@ -150,36 +154,43 @@
         </button>
       {/if}
     </div>
-    <ul class="groups">
+    <ul class="groups card">
       {#each groups as group (group.files[0].path)}
-        <li class="card">
-          <div class="head">
-            <span class="title">{group.files.find((f) => f.keep)?.name ?? group.files[0].name}</span>
-            <span class="quiet">{copies(group.files.length)} по {formatBytes(group.bytes)}</span>
-          </div>
-          <ul>
-            {#each group.files as file (file.path)}
-              <li
-                class="file"
-                oncontextmenu={(event) => {
-                  event.preventDefault();
-                  menu(group, file, { x: event.clientX, y: event.clientY });
-                }}
-              >
-                <label title={file.personal ? OWN : stays(group, file) ? "Остання копія лишається" : file.path}>
-                  <input
-                    type="checkbox"
-                    disabled={file.personal || stays(group, file)}
-                    checked={search.chosen.has(file.path)}
-                    onchange={(e) => set(file.path, e.currentTarget.checked)}
-                  />
-                  <span class="path">{file.path}</span>
-                </label>
-                <span class="quiet">{file.personal ? "особисте · " : ""}{openedLine(file.opened, file.modified, now)}</span>
-                <MoreButton name={file.path} onopen={(at) => menu(group, file, at)} />
-              </li>
-            {/each}
-          </ul>
+        <li>
+          <FoldRow
+            title={kept(group).name}
+            note="{copies(group.files.length)} по {formatBytes(group.bytes)}, лишиться та, що тут: {place(kept(group))}"
+            bytes={group.bytes * (group.files.length - 1)}
+            check={{
+              state: markedCopies(group, search.chosen),
+              disabled: spareCopies([group]).size === 0 ? OWN : "",
+              onchange: (on) => (search.chosen = markCopies(group, search.chosen, on)),
+            }}
+          >
+            <ul>
+              {#each group.files as file (file.path)}
+                <li
+                  class="file"
+                  oncontextmenu={(event) => {
+                    event.preventDefault();
+                    menu(group, file, { x: event.clientX, y: event.clientY });
+                  }}
+                >
+                  <label title={file.personal ? OWN : stays(group, file) ? "Остання копія лишається" : file.path}>
+                    <input
+                      type="checkbox"
+                      disabled={file.personal || stays(group, file)}
+                      checked={search.chosen.has(file.path)}
+                      onchange={(e) => set(file.path, e.currentTarget.checked)}
+                    />
+                    <span class="path">{file.path}</span>
+                  </label>
+                  <span class="quiet">{file.personal ? "особисте · " : ""}{openedLine(file.opened, file.modified, now)}</span>
+                  <MoreButton name={file.path} onopen={(at) => menu(group, file, at)} />
+                </li>
+              {/each}
+            </ul>
+          </FoldRow>
         </li>
       {/each}
     </ul>
@@ -247,7 +258,6 @@
 
   .top,
   .result,
-  .head,
   .bar {
     display: flex;
     align-items: center;
@@ -266,25 +276,10 @@
     padding: 14px 16px;
   }
 
-  .groups {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  .groups > li + li {
+    border-top: 1px solid var(--border);
   }
 
-  .groups > li {
-    padding: 12px 8px 6px 14px;
-  }
-
-  .head {
-    padding-right: 6px;
-  }
-
-  .title {
-    font-weight: 600;
-  }
-
-  .title,
   .path,
   .names li {
     overflow: hidden;
@@ -292,7 +287,6 @@
     white-space: nowrap;
   }
 
-  .head .quiet,
   .file .quiet {
     flex: none;
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { formatBytes } from "#lib/format.ts";
   import { formatDate } from "#lib/scan.ts";
   import {
@@ -19,12 +20,15 @@
     type NoOffer,
     type Outcome,
   } from "#lib/cleanup.ts";
+  import FoldRow from "./FoldRow.svelte";
   import PutBackButton from "./PutBackButton.svelte";
 
   let {
     offer,
     onrescan,
     oncleaned,
+    leftovers,
+    busyElsewhere,
     working = $bindable(),
   }: {
     /** What can be cleaned, or why not; undefined while it is being looked for. */
@@ -32,16 +36,21 @@
     onrescan: () => void;
     /** Files have moved, so the offer is no longer true. */
     oncleaned: () => void;
+    /** What Windows itself cleans on this drive, if anything. */
+    leftovers?: Snippet;
+    /** Windows works on it now, so its progress shows at once. */
+    busyElsewhere: boolean;
     /** Files are moving to the Recycle Bin now, so the rest of the window must wait. */
     working: boolean;
   } = $props();
 
   let ready = $derived(offer && typeof offer === "object" ? offer : null);
   let groups = $derived(ready?.groups ?? null);
+  /** Caches that only their own programs clean. */
+  let elsewhere = $derived(ready?.elsewhere ?? []);
   let failed = $state(false);
   /** What is ticked; each new offer starts from its own ticks. */
   let selected = $derived(initialSelection(groups ?? []));
-  let open = $state(new Set<string>());
   let progress = $state<CleanupProgress | null>(null);
   let stopping = $state(false);
   let binFailed = $state(false);
@@ -63,13 +72,6 @@
       }))
       .filter((g) => g.chosen.count > 0),
   );
-
-  function toggleOpen(name: string) {
-    const next = new Set(open);
-    if (next.has(name)) next.delete(name);
-    else next.add(name);
-    open = next;
-  }
 
   /** How many things of each reason the result lists. */
   const LEFT_NAMES = 5;
@@ -166,32 +168,15 @@
 {:else if groups.length === 0}
   <p class="quiet">Тут нема чого прибирати: тимчасових файлів, кешів і старих інсталяторів не знайдено.</p>
 {:else}
-  <p class="quiet">Програма прибирає лише те, що створюється знову або що ти сам позначиш. Усе йде в Кошик.</p>
-  <ul class="groups">
+  <ul class="groups card">
     {#each groups as group (group.group)}
-      <li class="group card">
-        <div class="head">
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={groupState(selected, group) === "all"}
-              indeterminate={groupState(selected, group) === "some"}
-              onchange={(e) => (selected = setGroup(selected, group, e.currentTarget.checked))}
-            />
-            <span class="title">{group.title}</span>
-          </label>
-          <span class="size">{formatBytes(group.bytes)}</span>
-        </div>
-        <p class="what">{group.what}</p>
-        <button
-          type="button"
-          class="link"
-          aria-expanded={open.has(group.group)}
-          onclick={() => toggleOpen(group.group)}
+      <li>
+        <FoldRow
+          title={group.title}
+          note={group.what}
+          bytes={group.bytes}
+          check={{ state: groupState(selected, group), onchange: (on) => (selected = setGroup(selected, group, on)) }}
         >
-          {open.has(group.group) ? "Сховати список" : `Показати список (${group.ids.length.toLocaleString("uk-UA")})`}
-        </button>
-        {#if open.has(group.group)}
           <ul class="items">
             {#each group.items as item (item.id)}
               <li>
@@ -201,43 +186,49 @@
                     checked={selected.has(item.id)}
                     onchange={(e) => (selected = setItem(selected, item.id, e.currentTarget.checked))}
                   />
-                  <span class="path" title={item.path}>{item.is_folder ? "Папка · " : ""}{item.path}</span>
+                  <span class="path" title={item.path}>{item.path}</span>
                 </label>
-                <span class="meta">{item.newest !== null ? `змінено ${formatDate(item.newest)}` : ""}</span>
+                <span class="quiet">{item.newest !== null ? `змінено ${formatDate(item.newest)}` : ""}</span>
                 <span class="size">{formatBytes(item.bytes)}</span>
               </li>
             {/each}
           </ul>
           {#if group.ids.length > group.items.length}
             <p class="quiet">
-              І ще {(group.ids.length - group.items.length).toLocaleString("uk-UA")} дрібніших: вони йдуть разом із усією
-              групою.
+              І ще {(group.ids.length - group.items.length).toLocaleString("uk-UA")} дрібніших: вони йдуть разом з усією групою.
             </p>
           {/if}
-        {/if}
+        </FoldRow>
       </li>
     {/each}
   </ul>
   <div class="bar">
-    <p>Вибрано: {total.count.toLocaleString("uk-UA")} на <strong>{formatBytes(total.bytes)}</strong></p>
+    <p>Вибрано: {total.count.toLocaleString("uk-UA")} на <strong>{formatBytes(total.bytes)}</strong>. Піде в Кошик.</p>
     <button type="button" class="btn primary" disabled={total.count === 0} onclick={() => dialog?.showModal()}>
       Прибрати…
     </button>
   </div>
 {/if}
 
-{#if ready && ready.elsewhere.length > 0 && !working && !outcome && !failed}
-  <section class="card elsewhere" aria-labelledby="elsewhere-title">
-    <h2 id="elsewhere-title">Це краще прибрати в самих програмах</h2>
-    <ul>
-      {#each ready.elsewhere as cache (cache.title)}
-        <li>
-          <div><strong>{cache.title}</strong><p class="quiet">{cache.how}</p></div>
-          <span class="size">{formatBytes(cache.bytes)}</span>
-        </li>
-      {/each}
-    </ul>
-  </section>
+{#if !working && (elsewhere.length > 0 || leftovers)}
+  <div class="card">
+    <FoldRow
+      title="Прибирається в інших місцях"
+      open={busyElsewhere}
+      note={[...elsewhere.map((cache) => cache.title), leftovers ? "оновлення Windows" : ""].filter(Boolean).join(", ")}
+      bytes={elsewhere.length > 0 ? elsewhere.reduce((sum, cache) => sum + cache.bytes, 0) : undefined}
+    >
+      <ul class="elsewhere">
+        {#each elsewhere as cache (cache.title)}
+          <li>
+            <div><strong>{cache.title}</strong><p class="quiet">{cache.how}</p></div>
+            <span class="size">{formatBytes(cache.bytes)}</span>
+          </li>
+        {/each}
+      </ul>
+      {@render leftovers?.()}
+    </FoldRow>
+  </div>
 {/if}
 
 <dialog bind:this={dialog} aria-labelledby="confirm-title">
@@ -276,16 +267,6 @@
 
 <style>
   .elsewhere {
-    padding: 12px 14px;
-  }
-
-  .elsewhere h2 {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .elsewhere ul {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -298,22 +279,21 @@
     padding: 10px 0;
   }
 
-  .elsewhere li + li {
-    border-top: 1px solid var(--border);
-  }
-
   .elsewhere p {
     margin: 2px 0 0;
   }
 
-  .what,
-  .meta {
+  .groups {
+    list-style: none;
     margin: 0;
-    color: var(--muted);
-    font-size: 13px;
+    padding: 0;
   }
 
-  .groups,
+  .groups > li + li,
+  .elsewhere li + li {
+    border-top: 1px solid var(--border);
+  }
+
   .items,
   .summary {
     list-style: none;
@@ -324,14 +304,6 @@
     gap: 8px;
   }
 
-  .group {
-    padding: 12px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .head,
   .items li,
   .bar,
   .summary .row {
@@ -380,10 +352,6 @@
     flex: none;
   }
 
-  .title {
-    font-weight: 600;
-  }
-
   .path {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -400,17 +368,6 @@
     min-width: 72px;
     text-align: right;
     flex: none;
-  }
-
-  .link {
-    align-self: flex-start;
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    cursor: pointer;
   }
 
   .bar {

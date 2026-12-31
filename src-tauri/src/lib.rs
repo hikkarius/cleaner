@@ -25,8 +25,8 @@ use cleaner_core::pick::{Picked, around, recycle_picked, recycle_several, refusa
 use cleaner_core::programs::{self, Programs};
 use cleaner_core::put_back::{Bin, PutBack, put_back as put_back_from};
 use cleaner_core::scan::{
-    Biggest, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, find_folder,
-    largest_files, list_entries, note_personal, worth_a_look,
+    Biggest, FolderNode, Listing, Place, ScanError, ScanProgress, ScanSummary, WORTH_SHOWING,
+    find_folder, largest_files, list_entries, note_personal,
 };
 use cleaner_core::stale;
 use std::path::{Path, PathBuf};
@@ -484,7 +484,7 @@ async fn folder_entries(scans: State<'_, Scans>, path: Vec<String>) -> Result<Li
 
 /// The biggest files anywhere in the last scan; a full drive takes a moment, so it runs off the window's thread.
 /// `only` keeps to one group of the overview, `named` to names with these words. Without `all` and `named`
-/// only those worth a look: at least 1 GB and the person's to clean. Errors: `no_scan`, `failed`.
+/// only those of at least 1 GB. Errors: `no_scan`, `failed`.
 #[tauri::command]
 async fn biggest_files(
     app: AppHandle,
@@ -498,15 +498,14 @@ async fn biggest_files(
         let personal = last.personal(&app).ok_or("failed")?;
         let tree = last.tree.read().map_err(|_| "failed")?;
         let at = last.place(&last.base);
-        let mut biggest = if all || !named.trim().is_empty() {
-            Biggest {
-                files: largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named),
-                ..Biggest::default()
-            }
+        let from = if all || !named.trim().is_empty() {
+            0
         } else {
-            worth_a_look(&tree, &at, LARGEST_FILES_LIMIT, only)
+            WORTH_SHOWING
         };
+        let mut biggest = largest_files(&tree, &at, LARGEST_FILES_LIMIT, only, &named, from);
         note_personal(&mut biggest.files, &at, &personal);
+        note_personal(&mut biggest.untouchable, &at, &personal);
         Ok(biggest)
     })
     .await

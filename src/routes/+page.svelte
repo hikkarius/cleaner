@@ -278,6 +278,10 @@
   });
 </script>
 
+{#snippet windowsLeftovers()}
+  <LeftoversCard state={leftovers} fast={fast === true} {root} />
+{/snippet}
+
 {#snippet scanned()}
   {#if scanning}
     <button type="button" class="btn" disabled={stopping} onclick={stop}>Зупинити</button>
@@ -431,10 +435,14 @@
           bind:working={cleaning}
         />
       {:else}
-        <CleanupPanel {offer} onrescan={() => scan(root)} oncleaned={loadOffer} bind:working={cleaning} />
-        {#if driveLetter(drive) === "C:" && !cleaning}
-          <LeftoversCard state={leftovers} fast={fast === true} {root} />
-        {/if}
+        <CleanupPanel
+          {offer}
+          onrescan={() => scan(root)}
+          oncleaned={loadOffer}
+          leftovers={driveLetter(drive) === "C:" ? windowsLeftovers : undefined}
+          busyElsewhere={leftovers.cleaning || leftovers.looking}
+          bind:working={cleaning}
+        />
       {/if}
     {/if}
     <ItemMenu

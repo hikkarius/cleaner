@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenCopies, isLast, spareCopies, without, type Found, type Twin } from "./duplicates";
+import { chosenCopies, isLast, markCopies, markedCopies, spareCopies, without, type Found, type Twin } from "./duplicates";
 
 const file = (path: string, keep = false): Twin => ({ path, folders: [], name: path, modified: null, opened: null, keep, personal: false });
 const film = { bytes: 10, files: [file("a", true), file("b"), file("c")] };
@@ -14,6 +14,16 @@ describe("equal files", () => {
   it("never marks a personal file by itself", () => {
     const own = { ...film, files: [film.files[0], { ...film.files[1], personal: true }, film.files[2]] };
     expect([...spareCopies([own])]).toEqual(["c"]);
+  });
+
+  it("marks a whole group, and tells how much of it is marked", () => {
+    const chosen = markCopies(film, new Set(["a", "x"]), true);
+    expect([...chosen].sort()).toEqual(["b", "c", "x"]);
+    expect(markedCopies(film, chosen)).toBe("all");
+    expect(markedCopies(film, new Set(["b"]))).toBe("some");
+    expect(markedCopies(film, new Set(["a"]))).toBe("some");
+    expect([...markCopies(film, chosen, false)]).toEqual(["x"]);
+    expect(markedCopies(film, new Set(["x"]))).toBe("none");
   });
 
   it("does not let the last one be chosen", () => {

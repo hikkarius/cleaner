@@ -2,6 +2,7 @@
   import { loadChanges, newsLine, signed, type Changes } from "#lib/changes.ts";
   import { formatBytes } from "#lib/format.ts";
   import { placeLine } from "#lib/personal.ts";
+  import FoldRow from "./FoldRow.svelte";
   import Icon from "./Icon.svelte";
 
   let {
@@ -15,11 +16,7 @@
     onopen: (folders: string[]) => void;
   } = $props();
 
-  /** How many of the biggest changes show before the person asks for all. */
-  const FEW = 3;
-
   let changes = $state<Changes | null>(null);
-  let all = $state(false);
 
   $effect(() => {
     void removed;
@@ -30,59 +27,35 @@
 </script>
 
 {#if changes && news && changes.folders.length > 0}
-  <section class="card" aria-labelledby="changes-title">
-    <header>
-      <h2 id="changes-title">
-        {news.before}
-        {#if news.amount}<span class={{ more: changes.by > 0, less: changes.by < 0 }}>{news.amount}</span> {news.after}{/if}
-      </h2>
-      {#if changes.folders.length > FEW}
-        <button type="button" class="btn" aria-expanded={all} onclick={() => (all = !all)}>
-          {all ? "Згорнути" : `Усі зміни (${changes.folders.length})`}
-        </button>
-      {/if}
-    </header>
-    <ul>
-      {#each all ? changes.folders : changes.folders.slice(0, FEW) as change (change.folders.join("\\"))}
-        <li>
-          <button type="button" disabled={change.gone} title={change.gone ? undefined : "Відкрити на карті диска"} onclick={() => onopen(change.folders)}>
-            <span class="icon"><Icon name="folder" /></span>
-            <span class="text">
-              <span class="name">{change.folders.at(-1) ?? `Файли просто на диску ${root.slice(0, 2)}`}</span>
-              <span class="quiet">
-                {change.folders.length > 0 ? placeLine(root, change.folders.slice(0, -1)) : ""}{change.gone
-                  ? " · папки вже немає"
-                  : ` · зараз ${formatBytes(change.bytes)}`}
+  <div class="card">
+    <FoldRow title={[news.before, news.amount, news.after].filter(Boolean).join(" ")}>
+      <ul aria-label="Зміни">
+        {#each changes.folders as change (change.folders.join("\\"))}
+          <li>
+            <button type="button" disabled={change.gone} title={change.gone ? undefined : "Відкрити на карті диска"} onclick={() => onopen(change.folders)}>
+              <span class="icon"><Icon name="folder" /></span>
+              <span class="text">
+                <span class="name">{change.folders.at(-1) ?? `Файли просто на диску ${root.slice(0, 2)}`}</span>
+                <span class="quiet">
+                  {change.folders.length > 0 ? placeLine(root, change.folders.slice(0, -1)) : ""}{change.gone
+                    ? " · папки вже немає"
+                    : ` · зараз ${formatBytes(change.bytes)}`}
+                </span>
               </span>
-            </span>
-            <span class={["by", { more: change.by > 0, less: change.by < 0 }]}>{signed(change.by)}</span>
-          </button>
-        </li>
-      {/each}
-    </ul>
-  </section>
+              <span class={["by", { more: change.by > 0, less: change.by < 0 }]}>{signed(change.by)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    </FoldRow>
+  </div>
 {/if}
 
 <style>
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    min-height: 44px;
-    padding: 8px 20px 0;
-  }
-
-  h2 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 600;
-  }
-
   ul {
     list-style: none;
     margin: 0;
-    padding: 2px 8px 6px;
+    padding: 0;
   }
 
   li + li {

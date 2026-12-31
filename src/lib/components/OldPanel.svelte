@@ -9,6 +9,7 @@
   import { placeLine } from "#lib/personal.ts";
   import { openFolder, showInExplorer, type At, type Target } from "#lib/pick.ts";
   import { AGES, basisLine, loadOld, touchedLine, type Old, type OldThings } from "#lib/stale.ts";
+  import FoldRow from "./FoldRow.svelte";
   import Icon from "./Icon.svelte";
   import type { Marks } from "#lib/marks.svelte.ts";
   import MarkBox from "./MarkBox.svelte";
@@ -43,8 +44,18 @@
   const WORTH = 10 * 1024 * 1024;
   let small = $state(false);
   let big = $derived((found?.things ?? []).filter((thing) => thing.bytes >= WORTH));
-  let list = $derived(small || big.length === 0 ? (found?.things ?? []) : big);
-  let less = $derived((found?.things.length ?? 0) - list.length);
+  let shown = $derived(small || big.length === 0 ? (found?.things ?? []) : big);
+  let less = $derived((found?.things.length ?? 0) - shown.length);
+  let own = $derived(shown.filter((thing) => thing.personal));
+  let groups = $derived(
+    [
+      { title: "Папки", list: shown.filter((thing) => !thing.personal && thing.is_folder), words: ["папка", "папки", "папок"] },
+      { title: "Файли", list: shown.filter((thing) => !thing.personal && !thing.is_folder), words: ["файл", "файли", "файлів"] },
+    ].filter((group) => group.list.length > 0),
+  );
+  /** In the order of the screen, for marking with Shift. */
+  let list = $derived([...groups.flatMap((group) => group.list), ...own]);
+  const total = (things: Old[]) => things.reduce((sum, thing) => sum + thing.bytes, 0);
 
   $effect(() => {
     const wanted = days;
@@ -69,15 +80,33 @@
     message = shown ? "" : "Windows не відкрила Провідник. Можливо, цього вже немає: проскануй знову.";
   }
 
-  const line = (old: Old) =>
-    [
-      placeLine(root, old.folders),
-      old.is_folder ? count(old.file_count, "файл", "файли", "файлів") : "",
-      touchedLine(old, days, now),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  const line = (old: Old) => [placeLine(root, old.folders), touchedLine(old, days, now)].filter(Boolean).join(" · ");
 </script>
+
+{#snippet rows(things: Old[])}
+  <ul class="card" inert={working}>
+    {#each things as old ([...old.folders, old.name].join("\\"))}
+        <li
+          oncontextmenu={(event) => {
+            event.preventDefault();
+            menu(old, { x: event.clientX, y: event.clientY });
+          }}
+        >
+          {#if marks.on}<MarkBox {marks} thing={old} {list} />{/if}
+          <span class="icon"><Icon name={old.is_folder ? "folder" : "file"} /></span>
+          <span class="text">
+            <span class="name" title={old.name}>{old.name}</span>
+            <span class="quiet" title={line(old)}>{line(old)}</span>
+          </span>
+          <span class="size">{formatBytes(old.bytes)}</span>
+          <button type="button" class="btn" aria-label="{old.is_folder ? "Відкрити" : "Показати"}: {old.name}" onclick={() => look(old)}>
+            {old.is_folder ? "Відкрити" : "Показати"}
+          </button>
+          <MoreButton name={old.name} onopen={(at) => menu(old, at)} />
+        </li>
+    {/each}
+  </ul>
+{/snippet}
 
 <div class="tools">
   <div class="switch" inert={working} role="group" aria-label="Скільки не відкривав">
@@ -93,33 +122,27 @@
 {:else if found === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else}
-  <p class="quiet">{basisLine(found.known_since, days, now)} Давнє не означає непотрібне: переглянь, перш ніж прибирати.</p>
+  <p class="quiet">{basisLine(found.known_since, days, now)}</p>
   <p role="status" class="quiet message">{message}</p>
   {#if found.things.length === 0}
     <p>Такого, що так довго не чіпали, більшого за 1 МБ, немає.</p>
   {:else}
-    <ul class="card" inert={working}>
-      {#each list as old ([...old.folders, old.name].join("\\"))}
-        <li
-          oncontextmenu={(event) => {
-            event.preventDefault();
-            menu(old, { x: event.clientX, y: event.clientY });
-          }}
-        >
-          {#if marks.on}<MarkBox {marks} thing={old} {list} />{/if}
-          <span class="icon"><Icon name={old.is_folder ? "folder" : "file"} /></span>
-          <span class="text">
-            <span class="name" title={old.name}>{old.name}{#if old.personal}<span class="own">особисте</span>{/if}</span>
-            <span class="quiet" title={line(old)}>{line(old)}</span>
-          </span>
-          <span class="size">{formatBytes(old.bytes)}</span>
-          <button type="button" class="btn" aria-label="{old.is_folder ? "Відкрити" : "Показати"}: {old.name}" onclick={() => look(old)}>
-            {old.is_folder ? "Відкрити" : "Показати"}
-          </button>
-          <MoreButton name={old.name} onopen={(at) => menu(old, at)} />
-        </li>
-      {/each}
-    </ul>
+    {#each groups as group (group.title)}
+      <section aria-labelledby="old-{group.title}">
+        <h2 id="old-{group.title}">
+          {group.title}
+          <span class="quiet">{count(group.list.length, group.words[0], group.words[1], group.words[2])}, {formatBytes(total(group.list))}</span>
+        </h2>
+        {@render rows(group.list)}
+      </section>
+    {/each}
+    {#if own.length > 0}
+      <div class="card">
+        <FoldRow title="Особисте" note="{count(own.length, "річ", "речі", "речей")}. Переглядай і прибирай по одній." bytes={total(own)}>
+          {@render rows(own)}
+        </FoldRow>
+      </div>
+    {/if}
     {#if less > 0}
       <div class="less" inert={working}>
         <p class="quiet">Сховано {count(less + found.hidden_count, "річ", "речі", "речей")}, менших за 10 МБ.</p>
@@ -188,10 +211,20 @@
     font-weight: 600;
   }
 
-  .own {
-    margin-left: 10px;
-    color: var(--accent);
-    font-size: 13px;
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  h2 {
+    margin: 6px 0 0;
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  h2 .quiet {
+    margin-left: 6px;
     font-weight: 400;
   }
 

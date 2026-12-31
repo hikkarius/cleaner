@@ -140,8 +140,10 @@ export const ANSWERS: Record<string, unknown> = {
     ],
   },
   biggest_files: {
-    untouchable_count: 14,
-    untouchable_bytes: 80 * GB,
+    untouchable: [
+      big(["Games"], "pak01_dir.vpk", 2, { refusal: "game", class: kind("games", "keep", "Гра.") }),
+      big([], "pagefile.sys", 8, { refusal: "protected", class: SYSTEM }),
+    ],
     files: [
     {
       folders: ["Users", "a", "Videos"],
@@ -155,7 +157,6 @@ export const ANSWERS: Record<string, unknown> = {
     },
     big(["Users", "a", "Downloads"], "Запис екрана.mkv", 4),
     big(["Users", "a", "Desktop", "Уроки"], "Урок 1.mp4", 3, { personal: true }),
-    big(["Games"], "pak01_dir.vpk", 2, { refusal: "game", class: kind("games", "keep", "Гра.") }),
   ]},
   cleanup_plan: {
     generation: 1,
