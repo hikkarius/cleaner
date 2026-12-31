@@ -54,6 +54,7 @@
 {:else if found === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else}
+  <p class="quiet">Скільки займає кожна гра й програма і коли ти її запускав. Давнє можна видалити в Steam або в Параметрах Windows.</p>
   <p role="status" class="quiet message">{message}</p>
   {#each groups as group (group.title)}
     <section aria-label={group.title}>
@@ -90,7 +91,7 @@
   {/if}
   <p class="quiet">
     {found.unplaced > 0 ? `Ще ${count(found.unplaced, "велика програма не каже", "великі програми не кажуть", "великих програм не кажуть")}, де вони лежать. ` : ""}Програм
-    із Microsoft Store тут немає, а розміри без даних програм, тож на карті диска суми більші. Видаляє все це Steam або Windows, Клінер лише відкриє потрібне місце.
+    із Microsoft Store тут немає, а розміри без даних програм, тож в «Огляді» суми більші. Видаляє все це Steam або Windows, Клінер лише відкриє потрібне місце.
   </p>
 {/if}
 

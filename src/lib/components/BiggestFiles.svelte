@@ -83,6 +83,7 @@
   });
 </script>
 
+<p class="quiet">Найбільші файли на диску. Відкрий і глянь, перш ніж прибирати.</p>
 <div class="tools">
   <div class="find" inert={working}>
     <input type="search" disabled={working} bind:value={named} placeholder="Пошук за назвою" aria-label="Пошук за назвою файлу" />

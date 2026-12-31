@@ -14,7 +14,7 @@
   import { loadPrograms } from "#lib/programs.ts";
   import { loadOld } from "#lib/stale.ts";
   import Icon from "./Icon.svelte";
-  import { MORE, SCREENS, type View } from "#lib/views.ts";
+  import type { View } from "#lib/views.ts";
 
   let {
     scan,
@@ -65,13 +65,14 @@
     void loadOld(365).then((found) => (sums.old = sum(found?.things ?? [])));
   });
 
-  let rows = $derived<{ view: Exclude<View, "home">; icon: string; what: string; bytes: number | null }[]>([
-    { view: "files", icon: "bars", what: files(sums.big), bytes: sums.big?.bytes ?? null },
-    { view: "old", icon: "clock", what: things(sums.old), bytes: sums.old?.bytes ?? null },
-    { view: "programs", icon: "game", what: played(sums.games), bytes: sums.games?.bytes ?? null },
+  let rows = $derived<{ view: View; icon: string; title: string; what: string; bytes: number | null }[]>([
+    { view: "files", icon: "bars", title: "Великі файли", what: files(sums.big), bytes: sums.big?.bytes ?? null },
+    { view: "old", icon: "clock", title: "Давно не відкривав", what: things(sums.old), bytes: sums.old?.bytes ?? null },
+    { view: "programs", icon: "game", title: "Ігри й програми", what: played(sums.games), bytes: sums.games?.bytes ?? null },
     {
       view: "twins",
       icon: "twins",
+      title: "Однакові файли",
       what: spare === null ? "Натисни, щоб пошукати" : "Зайві копії",
       bytes: spare,
     },
@@ -84,17 +85,11 @@
     <li>
       <button type="button" onclick={() => onview(row.view)}>
         <span class="mark"><Icon name={row.icon} size={22} /></span>
-        <span class="text"><strong>{SCREENS[row.view].name}</strong><span class="quiet">{row.what}</span></span>
+        <span class="text"><strong>{row.title}</strong><span class="quiet">{row.what}</span></span>
         <span class="size">{row.bytes === null ? "" : row.bytes > 0 ? formatBytes(row.bytes) : "немає"}</span>
         <span class="mark"><Icon name="chevron" size={18} /></span>
       </button>
     </li>
-  {/each}
-</ul>
-<h2 class="quiet">Ще</h2>
-<ul class="more">
-  {#each MORE as { view, icon } (view)}
-    <li><button type="button" onclick={() => onview(view)}><span class="mark"><Icon name={icon} /></span>{SCREENS[view].name}</button></li>
   {/each}
 </ul>
 
@@ -131,24 +126,6 @@
 
   button:hover {
     background: linear-gradient(var(--hover), var(--hover)) var(--card);
-  }
-
-  .more {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
-  .more button {
-    min-height: 56px;
-    padding: 0 16px;
-    gap: 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: none;
-    font-weight: 600;
-  }
-
-  .more button:hover {
-    background: var(--hover);
   }
 
   .mark {
