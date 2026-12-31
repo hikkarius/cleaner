@@ -23,6 +23,20 @@ export function spareCopies(groups: Twins[]): Set<string> {
   return new Set(groups.flatMap((g) => g.files.filter((f) => !f.keep && !f.personal).map((f) => f.path)));
 }
 
+/** `chosen` with the spare copies of the group marked, or with none of the group. */
+export function markCopies(group: Twins, chosen: Set<string>, on: boolean): Set<string> {
+  const own = new Set(group.files.map((f) => f.path));
+  const others = [...chosen].filter((path) => !own.has(path));
+  return new Set([...others, ...(on ? spareCopies([group]) : [])]);
+}
+
+/** How much of the group is marked: "all" is every spare copy. */
+export function markedCopies(group: Twins, chosen: Set<string>): "all" | "some" | "none" {
+  if (!group.files.some((f) => chosen.has(f.path))) return "none";
+  const spare = [...spareCopies([group])];
+  return spare.length > 0 && spare.every((path) => chosen.has(path)) ? "all" : "some";
+}
+
 /** Whether `file` is the only one of its group not chosen: it must stay. */
 export function isLast(group: Twins, file: Twin, chosen: Set<string>): boolean {
   return !chosen.has(file.path) && group.files.every((f) => f === file || chosen.has(f.path));

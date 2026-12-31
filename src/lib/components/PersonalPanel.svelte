@@ -2,7 +2,7 @@
   import type { Theme } from "#lib/personal.ts";
 
   /** The themes shown open; kept while the program runs. */
-  let shown: Theme[] = ["study", "tutoring", "work"];
+  let shown: Theme[] = [];
 </script>
 
 <script lang="ts">
@@ -92,7 +92,7 @@
 {:else if groups === null}
   <p role="status">Не вдалося прочитати. Проскануй диск ще раз.</p>
 {:else}
-  <p class="lead">Твої файли. Програма ніколи не пропонує їх прибрати: спершу відкрий папку й переглянь.</p>
+  <p class="lead">Твої файли. Програма ніколи не пропонує їх прибрати.</p>
   {#if groups.length === 0}
     <p class="quiet">Особистих папок на цьому диску не знайдено. Можеш додати свою.</p>
   {:else}

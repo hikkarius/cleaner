@@ -1,16 +1,17 @@
 <script lang="ts">
   import type { ComponentProps } from "svelte";
-  import { CATEGORIES, type Category } from "#lib/categories.ts";
+  import { byCategory, CATEGORIES, type Category } from "#lib/categories.ts";
   import { count, formatBytes } from "#lib/format.ts";
   import { joinPath, loadBiggestFiles, type Biggest, type FileHit } from "#lib/scan.ts";
   import { openedLine } from "#lib/opened.ts";
+  import { placeLine } from "#lib/personal.ts";
   import type { At, Target } from "#lib/pick.ts";
   import { whyNotMarked, type Marks } from "#lib/marks.svelte.ts";
+  import Icon from "./Icon.svelte";
   import MarkBox from "./MarkBox.svelte";
   import MarkSwitch from "./MarkSwitch.svelte";
   import MarkedBar from "./MarkedBar.svelte";
   import MoreButton from "./MoreButton.svelte";
-  import SafetyMark from "./SafetyMark.svelte";
 
   let {
     root,
@@ -29,7 +30,7 @@
     categories: Category[];
     /** The group shown now; null shows them all. */
     category: Category | null;
-    /** Shown is also what is not theirs to clean, and what is small. */
+    /** Shown is also what is smaller than 1 GB. */
     all: boolean;
     onopen: (folders: string[]) => void;
     /** Goes up when something left the scan, so the list is read again. */
@@ -43,7 +44,12 @@
   } = $props();
 
   let found = $state.raw<Biggest | null>(null);
-  let files = $derived(found?.files ?? null);
+  /** The person looks at what is not to be touched. */
+  let keep = $state(false);
+  /** An empty list gives way to the other one, so what was looked for is never missed. */
+  let keeping = $derived(found !== null && (keep ? found.untouchable.length > 0 : found.files.length === 0 && found.untouchable.length > 0));
+  let files = $derived(keeping ? (found?.untouchable ?? []) : (found?.files ?? []));
+  let groups = $derived(byCategory(files));
   const now = Date.now() / 1000;
 
   function menu(file: FileHit, at: At) {
@@ -51,7 +57,7 @@
     onmenu({ folders, name, is_folder: false, bytes, refusal, what: file.class.what }, at);
   }
 
-  let list = $derived((files ?? []).map((file) => ({ ...file, is_folder: false })));
+  let list = $derived(groups.flatMap((group) => group.files).map((file) => ({ ...file, is_folder: false })));
 
   /** While things are marked, the whole row marks; otherwise it opens the folder. */
   function press(file: FileHit, range: boolean) {
@@ -59,13 +65,13 @@
     else marks.press({ ...file, is_folder: false }, list, range);
   }
 
-  let named = $state("");
+  /** The core lists at most a hundred of each. */
+  const many = (files: FileHit[]) => (files.length < 100 ? files.length : "100+");
 
-  /** What the short list leaves out. */
-  const hidden = ({ untouchable_count, untouchable_bytes }: Biggest) =>
-    untouchable_count > 0
-      ? `Сховано те, що не варто чіпати (Windows, програми та їхні дані, ігри): ${count(untouchable_count, "файл", "файли", "файлів")} на ${formatBytes(untouchable_bytes)}, і все менше за 1 ГБ.`
-      : "Сховано все менше за 1 ГБ.";
+  const line = (file: FileHit) =>
+    [placeLine(root, file.folders), openedLine(file.opened, file.modified, now)].filter(Boolean).join(" · ");
+
+  let named = $state("");
 
   let shown: Category | null | undefined;
   $effect(() => {
@@ -83,55 +89,72 @@
   });
 </script>
 
-<p class="quiet">Найбільші файли на диску. Відкрий і глянь, перш ніж прибирати.</p>
 <div class="tools">
   <div class="find" inert={working}>
     <input type="search" disabled={working} bind:value={named} placeholder="Пошук за назвою" aria-label="Пошук за назвою файлу" />
     <select aria-label="Що показати" bind:value={category}>
-      <option value={null}>Усе</option>
+      <option value={null}>Усі типи</option>
       {#each categories as item (item)}<option value={item}>{CATEGORIES[item].label}</option>{/each}
     </select>
   </div>
-  <MarkSwitch {marks} disabled={working} />
+  {#if !keeping}<MarkSwitch {marks} disabled={working} />{/if}
 </div>
 
-{#if files === null}
+{#if found === null}
   <p class="quiet">Шукаю найбільші файли…</p>
-{:else if files.length === 0}
-  <p class="quiet">
-    {named.trim() ? "Файлів із такою назвою немає." : all ? "Файлів не знайдено." : "Великих файлів, які варто переглянути, тут немає."}
-  </p>
 {:else}
-  <ol class="rows card" inert={working}>
-    {#each files as file, i (i)}
-      <li
-        oncontextmenu={(event) => {
-          event.preventDefault();
-          menu(file, { x: event.clientX, y: event.clientY });
-        }}
-      >
-        {#if marks.on}<MarkBox {marks} thing={{ ...file, is_folder: false }} {list} />{/if}
-        <button type="button" class="row" onclick={(event) => press(file, event.shiftKey)} title={marks.on ? whyNotMarked(file) || "Позначити" : "Відкрити папку цього файлу"}>
-          <span class="text">
-            <span class="name">{file.name}</span>
-            <span class="where">{joinPath(root, file.folders)}{openedLine(file.opened, file.modified, now) ? ` · ${openedLine(file.opened, file.modified, now)}` : ""}</span>
-            <span class="where">{file.personal ? "Особисте · " : ""}{file.class.what}</span>
-          </span>
-          <span class="end">
-            <SafetyMark of={file.class} />
-            <span class="size">{formatBytes(file.bytes)}</span>
-          </span>
-        </button>
-        <MoreButton name={file.name} onopen={(at) => menu(file, at)} />
-      </li>
-    {/each}
-  </ol>
-{/if}
-{#if found && !named.trim()}
-  <div class="rest" inert={working}>
-    <p class="quiet">{all ? "Показано все, разом із тим, що краще не чіпати." : hidden(found)}</p>
-    <button type="button" class="btn" onclick={() => (all = !all)}>{all ? "Сховати зайве" : "Показати все"}</button>
+  <div class="switch" inert={working || marks.on} role="group" aria-label="Які файли">
+    <button type="button" aria-pressed={!keeping} disabled={found.files.length === 0} onclick={() => (keep = false)}>
+      Можна переглянути ({many(found.files)})
+    </button>
+    <button type="button" aria-pressed={keeping} disabled={found.untouchable.length === 0} onclick={() => (keep = true)}>
+      Не чіпати ({many(found.untouchable)})
+    </button>
   </div>
+  {#if keeping}
+    <p class="quiet">Це потрібно Windows, програмам та іграм. Ігри й програми видаляй у розділі «Ігри й програми».</p>
+  {/if}
+  {#each groups as group (group.category)}
+    <section aria-labelledby="files-{group.category}" style:--colour="var(--{group.category})">
+      <h2 id="files-{group.category}">
+        <span class="icon"><Icon name={CATEGORIES[group.category].icon} /></span>
+        {CATEGORIES[group.category].label}
+        <span class="quiet">{count(group.files.length, "файл", "файли", "файлів")}, {formatBytes(group.bytes)}</span>
+      </h2>
+      <ol class="rows card" inert={working}>
+        {#each group.files as file ([...file.folders, file.name].join("\\"))}
+          <li
+            oncontextmenu={(event) => {
+              event.preventDefault();
+              menu(file, { x: event.clientX, y: event.clientY });
+            }}
+          >
+            {#if marks.on}<MarkBox {marks} thing={{ ...file, is_folder: false }} {list} />{/if}
+            <button
+              type="button"
+              class="row"
+              onclick={(event) => press(file, event.shiftKey)}
+              title={marks.on ? whyNotMarked(file) || "Позначити" : `${file.class.what} Натисни, щоб відкрити папку.`}
+            >
+              <span class="text">
+                <span class="name">{file.name}{#if file.personal}<span class="own">особисте</span>{/if}</span>
+                <span class="where" title={joinPath(root, file.folders)}>{line(file)}</span>
+              </span>
+              <span class="size">{formatBytes(file.bytes)}</span>
+            </button>
+            <MoreButton name={file.name} onopen={(at) => menu(file, at)} />
+          </li>
+        {/each}
+      </ol>
+    </section>
+  {:else}
+    <p class="quiet">{named.trim() ? "Файлів із такою назвою немає." : all ? "Файлів не знайдено." : "Файлів від 1 ГБ тут немає."}</p>
+  {/each}
+  {#if !named.trim()}
+    <button type="button" class="btn less" disabled={working} onclick={() => (all = !all)}>
+      {all ? "Лише від 1 ГБ" : "Показати й менші за 1 ГБ"}
+    </button>
+  {/if}
 {/if}
 <MarkedBar {root} {marks} {list} {onmoved} bind:working />
 
@@ -164,14 +187,48 @@
     color: var(--muted);
   }
 
-  .rest {
+  section {
     display: flex;
-    align-items: center;
-    gap: 16px;
+    flex-direction: column;
+    gap: 4px;
   }
 
-  .rest p {
-    margin: 0;
+  h2 {
+    margin: 6px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+
+  h2 .quiet {
+    font-weight: 400;
+  }
+
+  .icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--colour) var(--icon-share), transparent);
+  }
+
+  .switch button:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+
+  .own {
+    margin-left: 10px;
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 400;
+  }
+
+  .less {
+    align-self: flex-start;
   }
 
   .rows {
@@ -228,13 +285,6 @@
   .where {
     color: var(--muted);
     font-size: 12px;
-  }
-
-  .end {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    flex-shrink: 0;
   }
 
   .size {

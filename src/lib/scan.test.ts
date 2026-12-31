@@ -98,12 +98,12 @@ describe("browsing the last scan", () => {
   });
 
   it("asks for the biggest files, empty on failure", async () => {
-    const found = { files: [], untouchable_count: 2, untouchable_bytes: 10 };
+    const found = { files: [], untouchable: [] };
     invoke.mockResolvedValue(found);
     await expect(loadBiggestFiles("video", "а", false)).resolves.toEqual(found);
     expect(invoke).toHaveBeenCalledWith("biggest_files", { only: "video", named: "а", all: false });
     invoke.mockRejectedValue("no_scan");
-    await expect(loadBiggestFiles(null, "", true)).resolves.toMatchObject({ files: [], untouchable_count: 0 });
+    await expect(loadBiggestFiles(null, "", true)).resolves.toEqual({ files: [], untouchable: [] });
   });
 
   it("joins a Windows path", () => {

@@ -42,7 +42,6 @@ for (const theme of ["dark", "light"]) {
 
 test("nothing goes to the Recycle Bin before the person confirms", async ({ window }) => {
   await open(window, "Можна прибрати");
-  await expect(window.getByRole("region", { name: "Це краще прибрати в самих програмах" })).toContainText("Spotify");
   await window.getByRole("button", { name: "Прибрати…" }).click();
   const dialog = window.getByRole("dialog");
   await expect(dialog).toContainText("Temp");
@@ -58,15 +57,41 @@ test("nothing goes to the Recycle Bin before the person confirms", async ({ wind
   expect(calls[0][1].ids).toEqual([0]);
 });
 
+test("what is cleaned elsewhere waits apart, folded", async ({ window }) => {
+  await open(window, "Можна прибрати");
+  await expect(window.getByText("Прибирай у Spotify")).toBeHidden();
+  await expect(window.getByRole("button", { name: "Поради Windows" })).toBeHidden();
+  await window.getByRole("button", { name: /Прибирається в інших місцях.*3 ГБ/ }).click();
+  await expect(window.getByText("Прибирай у Spotify")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Поради Windows" })).toBeVisible();
+});
+
+test("a group to clean opens its list and is unmarked as a whole", async ({ window }) => {
+  await open(window, "Можна прибрати");
+  const temp = window.getByRole("checkbox", { name: "Тимчасові файли" });
+  await expect(temp).toBeChecked();
+  await window.getByRole("button", { name: /^Тимчасові файли/ }).click();
+  await window.getByRole("checkbox", { name: /Temp/ }).uncheck();
+  await expect(temp).not.toBeChecked();
+  await expect(window.getByRole("button", { name: "Прибрати…" })).toBeDisabled();
+});
+
 test("one copy of equal files always stays", async ({ window }) => {
   await open(window, "Однакові файли");
   await window.getByRole("button", { name: "Шукати однакові файли" }).click();
+  await expect(window.getByRole("checkbox", { name: SPARE })).toHaveCount(0); // the group is folded
+  await window.getByRole("button", { name: /^Стрім\.mp4 2 копії/ }).click();
   const spare = window.getByRole("checkbox", { name: SPARE });
   const film = window.getByRole("checkbox", { name: FILM });
   await expect(spare).not.toBeChecked();
   await window.getByRole("button", { name: "Позначити зайві" }).click();
   await expect(spare).toBeChecked();
   await expect(film).toBeDisabled();
+  const group = window.getByRole("checkbox", { name: "Стрім.mp4", exact: true });
+  await group.uncheck();
+  await expect(spare).not.toBeChecked();
+  await group.check();
+  await expect(spare).toBeChecked();
 
   await window.getByRole("button", { name: "Прибрати…" }).click();
   expect(await callsOf(window, "recycle_duplicates")).toEqual([]);
@@ -84,6 +109,8 @@ test("a part of Windows can't be picked, and the menu says so", async ({ window 
 
 test("personal folders open, change their theme and are never moved unseen", async ({ window }) => {
   await open(window, "Особисте");
+  await expect(window.getByRole("button", { expanded: true })).toHaveCount(0);
+  await window.getByRole("button", { name: /^Навчання/ }).click();
   await expect(window.getByText("OneDrive › Робочий стіл")).toBeVisible();
   await window.getByRole("button", { name: "Відкрити папку Курсова" }).click();
   expect((await callsOf(window, "open_folder"))[0][1]).toEqual({ folders: ["Users", "a", "Documents"], name: "Курсова" });
@@ -153,12 +180,29 @@ test("files are looked for by name", async ({ window }) => {
   expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toEqual({ only: null, named: "стрім", all: false });
 });
 
-test("what is not to be touched is hidden until asked for", async ({ window }) => {
+test("big files are listed by kind, and what is not to be touched has its own place", async ({ window }) => {
   await open(window, "Великі файли");
-  await expect(window.getByText("14 файлів на 80 ГБ, і все менше за 1 ГБ")).toBeVisible();
-  await window.getByRole("button", { name: "Показати все" }).click();
-  await expect(window.getByRole("button", { name: "Сховати зайве" })).toBeVisible();
+  await expect(window.getByRole("region", { name: /Відео.*3 файли, 16 ГБ/ }).getByRole("listitem")).toHaveCount(3);
+  await expect(window.getByText("pagefile.sys")).toHaveCount(0);
+  await window.getByRole("button", { name: "Не чіпати (2)" }).click();
+  await expect(window.getByRole("region", { name: /Windows/ })).toContainText("pagefile.sys");
+  await expect(window.getByRole("region", { name: /Ігри/ })).toContainText("pak01_dir.vpk");
+  await expect(window.getByText("Стрім.mp4")).toHaveCount(0);
+  await expect(window.getByRole("button", { name: "Вибрати кілька" })).toHaveCount(0);
+  await window.getByRole("button", { name: "Показати й менші за 1 ГБ" }).click();
+  await expect(window.getByRole("button", { name: "Лише від 1 ГБ" })).toBeVisible();
   expect((await callsOf(window, "biggest_files")).map(([, args]) => args.all)).toEqual([false, true]);
+});
+
+test("a search shows what is not to be touched when nothing else is found", async ({ window }) => {
+  await open(window, "Великі файли");
+  await answerWith(window, "biggest_files", {
+    files: [],
+    untouchable: (ANSWERS.biggest_files as { untouchable: unknown[] }).untouchable,
+  });
+  await window.getByRole("searchbox").fill("page");
+  await expect(window.getByText("pagefile.sys")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Можна переглянути (0)" })).toBeDisabled();
 });
 
 test("a personal copy can't be marked among equal files", async ({ window }) => {
@@ -171,8 +215,9 @@ test("a personal copy can't be marked among equal files", async ({ window }) => 
   });
   await open(window, "Однакові файли");
   await window.getByRole("button", { name: "Шукати однакові файли" }).click();
+  await window.getByRole("button", { name: /2 копії/ }).click();
   await expect(window.getByRole("checkbox", { name: "own.pdf" })).toBeDisabled();
-  await expect(window.getByRole("checkbox", { name: "copy.pdf" })).toBeEnabled();
+  await expect(window.getByRole("checkbox", { name: "C:\\copy.pdf" }).last()).toBeEnabled();
 });
 
 test("folders with thousands of small files are listed and open", async ({ window }) => {
@@ -185,10 +230,15 @@ test("folders with thousands of small files are listed and open", async ({ windo
 });
 
 test("what grew since an earlier scan is on the first screen and opens", async ({ window }) => {
-  const card = window.getByRole("region", { name: "стало на 11,4 ГБ більше" });
-  await expect(card.getByRole("listitem")).toHaveCount(3);
+  const news = window.getByRole("button", { name: "стало на 11,4 ГБ більше" });
+  const kinds = window.getByRole("list", { name: "Що займає місце" });
+  await expect(news).toBeVisible();
+  expect((await news.boundingBox())!.y).toBeGreaterThan((await kinds.boundingBox())!.y);
+  const card = window.getByRole("list", { name: "Зміни" });
+  await expect(card).toHaveCount(0);
+  await news.click();
+  await expect(card.getByRole("listitem")).toHaveCount(4);
   await expect(card.getByRole("button", { name: "Backup" })).toBeDisabled();
-  await card.getByRole("button", { name: "Усі зміни (4)" }).click();
   await expect(card).toContainText("Counter-Strike 2");
   await card.getByRole("button", { name: "Videos" }).click();
   await expect(window.getByRole("heading", { name: "Що займає місце" })).toBeVisible();
@@ -197,7 +247,7 @@ test("what grew since an earlier scan is on the first screen and opens", async (
 
 test("a kind of files opens all its files, also the small ones", async ({ window }) => {
   await window.getByRole("list", { name: "Що займає місце" }).getByRole("button", { name: "Відео" }).click();
-  await expect(window.getByRole("button", { name: "Сховати зайве" })).toBeVisible();
+  await expect(window.getByRole("button", { name: "Лише від 1 ГБ" })).toBeVisible();
   expect((await callsOf(window, "biggest_files")).at(-1)?.[1]).toMatchObject({ only: "video", all: true });
 });
 
@@ -207,7 +257,6 @@ test("several files are marked and go together only after a yes", async ({ windo
   await expect(window.getByRole("checkbox")).toHaveCount(0);
   await window.getByRole("button", { name: "Вибрати кілька" }).click();
   await expect(box("Урок 1.mp4")).toBeDisabled(); // personal
-  await expect(box("pak01_dir.vpk")).toBeDisabled(); // a game
   await box("Стрім.mp4").check();
   await window.getByRole("searchbox").fill("запис");
   await window.getByRole("button", { name: /^Запис екрана/ }).click(); // the row marks too
@@ -238,6 +287,10 @@ test("several files are marked and go together only after a yes", async ({ windo
 
 test("old things are marked too, and personal ones are not", async ({ window }) => {
   await open(window, "Давно не відкривав");
+  await expect(window.getByRole("region", { name: /Папки.*1 папка, 6 ГБ/ })).toContainText("Стара система");
+  await expect(window.getByRole("region", { name: /Файли.*1 файл, 2 ГБ/ })).toContainText("film.mkv");
+  await expect(window.getByText("Весілля 2023.mp4")).toHaveCount(0); // personal, folded
+  await window.getByRole("button", { name: /^Особисте.*1 річ/ }).click();
   await window.getByRole("button", { name: "Вибрати кілька" }).click();
   await expect(window.getByRole("checkbox", { name: "Позначити: Весілля 2023.mp4" })).toBeDisabled();
   await window.getByRole("checkbox", { name: "Позначити: film.mkv" }).check();
@@ -317,6 +370,7 @@ test.describe("with the fast mode turned on before", () => {
     await expect.poll(async () => (await callsOf(window, "start_scan")).length).toBe(2);
     expect((await callsOf(window, "restart_as_admin")).map(([, args]) => args)).toEqual([{ root: "C:\\" }]);
     await open(window, "Можна прибрати");
+    await window.getByRole("button", { name: /Прибирається в інших місцях/ }).click();
     await window.getByRole("button", { name: "Запитати ще раз" }).click();
     await expect(window.getByText("Права адміністратора не надано")).toBeVisible();
     expect(await callsOf(window, "restart_as_admin")).toHaveLength(2);
@@ -350,7 +404,7 @@ test.describe("the simple version", () => {
   test("everything is on one screen, and each part opens and leads back", async ({ window }) => {
     await expect(window.getByRole("navigation")).toHaveCount(0);
     const row = (name: string) => window.getByRole("listitem").filter({ hasText: name });
-    await expect(row("Великі файли")).toContainText("4 файли від 1 ГБ 18 ГБ");
+    await expect(row("Великі файли")).toContainText("3 файли від 1 ГБ 16 ГБ");
     await expect(row("Давно не відкривав")).toContainText("12 ГБ");
     await expect(row("Ігри й програми")).toContainText("3 гри, найдавніше грав 2 р. тому 101 ГБ");
     for (const [button, title] of [
@@ -383,7 +437,7 @@ test.describe("the simple version", () => {
     });
     await window.getByRole("button", { name: "Назад" }).click();
     await expect(row("Ігри й програми")).toContainText("101 ГБ");
-    await expect(row("Великі файли")).toContainText("18 ГБ");
+    await expect(row("Великі файли")).toContainText("16 ГБ");
     await expect(row("Давно не відкривав")).toContainText("12 ГБ");
   });
 

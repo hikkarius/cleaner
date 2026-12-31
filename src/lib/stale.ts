@@ -53,8 +53,8 @@ export function touchedLine(old: Old, days: number, now: number): string {
 
 /** What the dates rest on, in words. */
 export function basisLine(since: number | null, days: number, now: number): string {
-  if (since === null) return "Windows тут не записує, коли відкривали файли, тож дивлюся, коли їх востаннє змінювали.";
+  if (since === null) return "Windows тут не записує, коли відкривали файли, тож дивлюся на дату зміни.";
   if (since > now - days * DAY)
-    return `Windows на цьому комп'ютері пам'ятає відкриття лише з ${formatDate(since)}, тож давніше видно за датою зміни.`;
+    return `Windows пам'ятає відкриття лише з ${formatDate(since)}, давніше видно за датою зміни.`;
   return "Дата приблизна: антивірус чи пошук теж можуть відкрити файл.";
 }

@@ -45,8 +45,6 @@
 
 {#if !earlier}<CleanCard {offer} {onclean} />{/if}
 
-{#if !earlier}<ChangesCard root={summary.root} {removed} {onopen} />{/if}
-
 {#if summary.categories.length === 0}
   <p class="quiet">Тут нічого не займає місця.</p>
 {:else}
@@ -74,6 +72,7 @@
     {/if}
   </p>
 {/if}
+{#if !earlier}<ChangesCard root={summary.root} {removed} {onopen} />{/if}
 
 <style>
   p {
